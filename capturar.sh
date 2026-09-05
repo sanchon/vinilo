@@ -20,6 +20,10 @@ FIFO="${VINILO_FIFO:-/fifo/snapfifo}"
 RATE="${VINILO_RATE:-48000}"
 BITRATE="${VINILO_BITRATE:-320k}"
 MOUNT="${VINILO_MOUNT:-/vinilo.mp3}"
+MOUNT_FLAC="${VINILO_MOUNT_FLAC:-/vinilo.flac}"
+# Ganancia analógica de captura (control 'Mic', 0-35). Calibrada midiendo el
+# stream: 30 deja los picos en torno a -6 dBFS, con margen y sin recorte.
+GANANCIA="${VINILO_GANANCIA:-30}"
 ESTADO_JSON="${VINILO_ESTADO_JSON:-/estado/vinilo.json}"
 # Por encima de este RMS se considera que suena música y no ruido de fondo.
 UMBRAL="${VINILO_UMBRAL_DB:--50}"
@@ -63,6 +67,26 @@ resolver_card() {
         */controlC[0-9]*) printf '%s' "${ctrl##*/controlC}" ;;
         *) return 1 ;;
     esac
+}
+
+# El conversor viene de fábrica con el AGC puesto y una ganancia baja. Los
+# ajustes de ALSA no sobreviven a desenchufar el aparato, así que se reaplican
+# cada vez que aparece. Si fallan no se aborta: el audio es lo importante, pero
+# se avisa (nada de fallar en silencio).
+configurar_mixer() {
+    card="$1"
+    # El AGC comprime la dinámica y bombea en los pasajes fuertes: para música
+    # es justo lo que no se quiere.
+    if amixer -c "$card" sset 'Auto Gain Control' off >/dev/null 2>&1; then
+        echo "Mixer: AGC desactivado."
+    else
+        echo "AVISO: no pude desactivar el AGC (¿otro modelo de conversor?)." >&2
+    fi
+    if amixer -c "$card" sset 'Mic' "$GANANCIA" >/dev/null 2>&1; then
+        echo "Mixer: ganancia de captura fijada en $GANANCIA."
+    else
+        echo "AVISO: no pude fijar la ganancia de captura en $GANANCIA." >&2
+    fi
 }
 
 # Lee el stderr de ffmpeg, saca el RMS de las líneas de ametadata (una cada
@@ -119,6 +143,10 @@ emitir() {
             -ice_genre "Vinyl" \
             -password "$ICECAST_SOURCE_PASSWORD" \
             "icecast://source@icecast:8000${MOUNT}" \
+        -map 0:a -c:a flac -f ogg -content_type audio/ogg \
+            -ice_name "Vinilo (sin pérdida)" \
+            -password "$ICECAST_SOURCE_PASSWORD" \
+            "icecast://source@icecast:8000${MOUNT_FLAC}" \
         -map 0:a -c:a pcm_s16le -f s16le "$FIFO" \
         -map 0:a -af "asetnsamples=n=$((PERIODO * RATE)):p=0,astats=metadata=1:reset=1,ametadata=mode=print:key=lavfi.astats.Overall.RMS_level" \
             -f null /dev/null \
@@ -143,6 +171,7 @@ while :; do
     fi
 
     log_cambio "Tocadiscos: $ALSA_PATH -> hw:$card,0 (${RATE} Hz, estéreo)"
+    configurar_mixer "$card"
     escribir_estado "Arrancando" "—"
     emitir "$card" || true
 

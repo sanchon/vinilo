@@ -52,6 +52,7 @@ desde fuera, VPN.
 | Navegador (dentro o fuera de casa) | `https://tocadiscos.example.org` (login de Authelia) |
 | PC, tablet, móvil en la LAN | `http://servidor.lan:8000/vinilo.mp3` (sin login) |
 | Cualquiera con VLC | Medio → Abrir ubicación de red → la URL de la LAN |
+| Sin pérdida (VLC, navegador) | `http://servidor.lan:8000/vinilo.flac` (Ogg FLAC, solo LAN) |
 | FireTV / AndroidTV | VLC for Android → *Nueva transmisión* → la URL de la LAN |
 | Multiroom sincronizado | App **Snapcast** (Play Store / F-Droid), servidor `servidor.lan`. En PC: `snapclient -h servidor.lan` |
 | Control de volúmenes | `https://snapcast.example.org`, o `http://servidor.lan:1780` en la LAN |
@@ -60,6 +61,32 @@ El descubrimiento automático (mDNS) está **desactivado**: pedía montar el
 socket de D-Bus del host dentro del contenedor. Por eso hay que teclear la IP
 una vez en cada cliente. Para activarlo: `mdns_enabled = true` en
 `snapserver.conf` + montar `/run/dbus` en el compose.
+
+## Calidad del audio
+
+| Vía | Qué llega |
+|---|---|
+| Snapcast | FLAC 48 kHz/16 bit — **sin pérdida** |
+| `/vinilo.flac` | Ogg FLAC — **sin pérdida**, para VLC o navegador en la LAN |
+| `/vinilo.mp3` | MP3 320 kbps — el compatible con todo |
+| Canal de Jellyfin | ese mismo MP3, copiado sin recodificar dentro del TS |
+
+Ajustes del conversor. `capturar.sh` los reaplica **cada vez que el aparato
+aparece**, porque ALSA no los conserva al desenchufarlo:
+
+- **AGC desactivado.** Venía puesto de fábrica: subía la ganancia en los
+  pasajes suaves y frenaba los fuertes, que es justo lo que no se quiere con
+  música. Era lo que más daño hacía al sonido.
+- **Ganancia de captura fija en 30 de 35 (+18 dB)** (`VINILO_GANANCIA`),
+  calibrada midiendo el propio stream: deja los picos en torno a **−6 dBFS**
+  sin recorte (`Flat factor: 0`). Con el AGC quitado y la ganancia de fábrica
+  los picos se quedaban en −18 dB (se desperdiciaban bits); con el máximo, 35,
+  subían a −1,9 dB, demasiado justo para un disco más caliente.
+
+El techo lo pone el hardware: el conversor C-Media captura **16 bit / 48 kHz**
+y no admite más (`cat /proc/asound/card1/stream0`). A partir de aquí, mejorar
+de verdad significa otro cacharro — un preamp de phono decente y una interfaz
+USB con mejor ADC.
 
 ## Estado en Homepage
 
