@@ -21,8 +21,9 @@ tocadiscos USB ──▶ [vinilo] ffmpeg ──┬──▶ [icecast]    :8000/v
 - **`vinilo`** — `capturar.sh`: resuelve la tarjeta ALSA por la **ruta del
   puerto USB** (`VINILO_ALSA_PATH` en `.env`), no por el índice de tarjeta,
   que baila entre arranques; el cacharro no tiene número de serie.
-  Si el tocadiscos no está, sale con error y Docker reintenta — no se queda
-  arrancado sin emitir.
+  El tocadiscos se apaga cuando no se usa y entonces desaparece de `/dev/snd`:
+  el script **espera a que vuelva** (mirando cada 5 s) y lo publica como
+  `Apagado`. Al encenderlo, vuelve a emitir solo.
 - **`icecast`** — imagen `libretime/icecast`. Contraseñas por variables de
   entorno (`.env`), sin fichero de config.
 - **`snapserver`** — imagen local `vinilo-local` (alpine + snapcast + ffmpeg),
@@ -60,10 +61,17 @@ La entrada **Vinilo** del grupo *Aplicaciones* (definida en
 {"estado":"Sonando","nivel":"-22.3 dB","actualizado":"2026-09-05T19:58:01+02:00"}
 ```
 
-`estado` es `Sonando`, `En silencio`, `Arrancando` o `Parado` (esta última la
-escribe el propio script al terminar ffmpeg, así que una parada ordenada se ve
-en el widget en rojo). El JSON va a `/opt/dockerapps/homepage-status/`, que ya
-sirve el contenedor `homepage-status`.
+El JSON va a `/opt/dockerapps/homepage-status/`, que ya sirve el contenedor
+`homepage-status`. Los estados combinan las dos señales — si el aparato está
+encendido (presencia USB) y si entra audio (nivel RMS):
+
+| `estado` | Qué significa |
+|---|---|
+| `Sonando` | Hay tocadiscos y entra señal por encima del umbral |
+| `En silencio` | Hay tocadiscos, pero sin señal: entre canciones, o sin disco puesto |
+| `Apagado` | El USB no está: tocadiscos apagado o desenchufado. **Es normal**, no una avería |
+| `Error` | ffmpeg se ha caído con el tocadiscos encendido. Esto sí hay que mirarlo (en rojo en Homepage) |
+| `Arrancando` | Transitorio de los primeros 15 s, hasta la primera medida |
 
 No hay sondeo ni tarea programada: el latido lo genera el mismo ffmpeg que
 emite (`asetnsamples` + `astats` + `ametadata`), una medida por cada bloque de
