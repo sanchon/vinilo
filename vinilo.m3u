@@ -1,0 +1,3 @@
+#EXTM3U
+#EXTINF:-1 tvg-id="vinilo" tvg-name="Vinilo" group-title="Casa",Vinilo (tocadiscos)
+http://icecast:8000/vinilo.mp3

@@ -29,17 +29,29 @@ tocadiscos USB ──▶ [vinilo] ffmpeg ──┬──▶ [icecast]    :8000/v
 - **`snapserver`** — imagen local `vinilo-local` (alpine + snapcast + ffmpeg),
   `network_mode: host`. Config en `snapserver.conf`.
 
-**Solo LAN**: ninguno lleva labels de Traefik a propósito.
+**Publicado en Internet tras Authelia** (`one_factor`, grupo `admins`):
+
+| URL | Qué es |
+|---|---|
+| `https://tocadiscos.example.org` | El stream. Suena al abrirlo: un router aparte reescribe `/` a `/vinilo.mp3` sin redirigir |
+| `https://snapcast.example.org` | Snapweb (`apps-config/traefik/rules/snapcast-rules.yml`, por fichero porque snapserver va en host network) |
+
+Authelia protege con una cookie de sesión, así que **desde fuera solo se puede
+escuchar por navegador**: VLC y las apps de radio no saben autenticarse. Para
+esas, la URL directa de la LAN, que sigue abierta sin login. El protocolo
+nativo de snapclient (TCP 1704) tampoco pasa por el 443: para clientes nativos
+desde fuera, VPN.
 
 ## Cómo escuchar
 
 | Dispositivo | Cómo |
 |---|---|
-| PC, tablet, móvil | Navegador → `http://servidor.lan:8000/vinilo.mp3` |
-| Cualquiera con VLC | Medio → Abrir ubicación de red → esa misma URL |
-| FireTV / AndroidTV | VLC for Android → *Nueva transmisión* → esa URL |
+| Navegador (dentro o fuera de casa) | `https://tocadiscos.example.org` (login de Authelia) |
+| PC, tablet, móvil en la LAN | `http://servidor.lan:8000/vinilo.mp3` (sin login) |
+| Cualquiera con VLC | Medio → Abrir ubicación de red → la URL de la LAN |
+| FireTV / AndroidTV | VLC for Android → *Nueva transmisión* → la URL de la LAN |
 | Multiroom sincronizado | App **Snapcast** (Play Store / F-Droid), servidor `servidor.lan`. En PC: `snapclient -h servidor.lan` |
-| Control de volúmenes | Snapweb → `http://servidor.lan:1780` |
+| Control de volúmenes | `https://snapcast.example.org`, o `http://servidor.lan:1780` en la LAN |
 
 El descubrimiento automático (mDNS) está **desactivado**: pedía montar el
 socket de D-Bus del host dentro del contenedor. Por eso hay que teclear la IP
@@ -85,6 +97,23 @@ tocadiscos y este preamp):
 | Disco sonando | −21 a −38 dB |
 | Plato parado (suelo de ruido) | −85 dB |
 | **Umbral elegido** | **−50 dB** |
+
+## Canal en Jellyfin
+
+`vinilo.m3u` registra el tocadiscos como canal de **Live TV**, para que salga
+en las apps de Jellyfin que ya hay en las teles sin teclear URLs: *Live TV →
+Vinilo (tocadiscos)*.
+
+- La copia que lee Jellyfin es `/opt/dockerapps/jellyfin/config/vinilo.m3u`
+  (dentro del contenedor, `/config/vinilo.m3u`). **Al tocar el del repo hay
+  que copiarla**: `cp vinilo/vinilo.m3u /opt/dockerapps/jellyfin/config/`.
+- La URL del canal es la **interna** (`http://icecast:8000/vinilo.mp3`) a
+  propósito: la pública está tras Authelia y Jellyfin no sabe autenticarse.
+- Con el tocadiscos apagado el mount no existe y el canal da error al abrirlo.
+  Es lo esperado: no hay nada que oír.
+
+El sintonizador se dio de alta por API (`POST /LiveTv/TunerHosts` con
+`Type: m3u`). Para revisarlo: *Panel → Live TV → Sintonizadores*.
 
 ## Diagnóstico
 
