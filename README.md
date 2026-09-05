@@ -14,8 +14,11 @@ No mezcles las dos vías en la misma habitación: van desfasadas varios segundos
 ## Piezas
 
 ```
-tocadiscos USB ──▶ [vinilo] ffmpeg ──┬──▶ [icecast]    :8000/vinilo.mp3
-   (ALSA hw:N,0)                     └──▶ FIFO ──▶ [snapserver] :1704
+tocadiscos USB ──▶ [vinilo] ffmpeg ──┬──▶ [icecast] :8000/vinilo.mp3 ──┐
+   (ALSA hw:N,0)                     └──▶ FIFO ──▶ [snapserver] :1704  │
+                                                                       │
+        [vinilo-video] imagen fija + audio copiado ◀──────────────────┘
+                    └──▶ [icecast] :8000/vinilo.ts ──▶ canal de Jellyfin
 ```
 
 - **`vinilo`** — `capturar.sh`: resuelve la tarjeta ALSA por la **ruta del
@@ -104,16 +107,42 @@ tocadiscos y este preamp):
 en las apps de Jellyfin que ya hay en las teles sin teclear URLs: *Live TV →
 Vinilo (tocadiscos)*.
 
-- La copia que lee Jellyfin es `/opt/dockerapps/jellyfin/config/vinilo.m3u`
-  (dentro del contenedor, `/config/vinilo.m3u`). **Al tocar el del repo hay
-  que copiarla**: `cp vinilo/vinilo.m3u /opt/dockerapps/jellyfin/config/`.
-- La URL del canal es la **interna** (`http://icecast:8000/vinilo.mp3`) a
-  propósito: la pública está tras Authelia y Jellyfin no sabe autenticarse.
-- Con el tocadiscos apagado el mount no existe y el canal da error al abrirlo.
-  Es lo esperado: no hay nada que oír.
+Live TV espera **vídeo**: un canal de solo audio se ve como pantalla negra y,
+peor, **no aparece en la pestaña Guía si no hay EPG** (parece que no hay
+ningún canal, aunque esté en la pestaña Canales). Por eso hay dos piezas más:
 
-El sintonizador se dio de alta por API (`POST /LiveTv/TunerHosts` con
-`Type: m3u`). Para revisarlo: *Panel → Live TV → Sintonizadores*.
+- **`vinilo-video`** envuelve el audio con la imagen `tocadiscos.png` y lo
+  publica como segundo mount, `/vinilo.ts` (MPEG-TS, H.264 720p a 3 fps +
+  el MP3 copiado sin recodificar). Toma el audio del mount MP3, **no** de la
+  entrada ALSA: si se cae, el audio de la casa sigue.
+  Cuesta **~22% de un core** mientras emite (medido), y prácticamente nada con
+  el tocadiscos apagado: entonces no hay mount que envolver y el bucle se
+  limita a preguntar cada 10 s. Si algún día molesta, la salida obvia es
+  codificar con VAAPI (`/dev/dri/renderD128`, como Jellyfin) o bajar la
+  resolución; a 3 fps y con imagen fija, x264 ya está en `ultrafast`.
+  Para cambiar la imagen por una foto de verdad: sustituir `tocadiscos.png` y
+  `docker compose restart vinilo-video`.
+- **`generar_epg.py`** genera la guía XMLTV (un bloque diario "Vinilo en
+  directo", 3 años por delante) para que el canal salga en la Guía. Está dado
+  de alta como proveedor de listados apuntando a `/config/vinilo-epg.xml`.
+
+Ficheros y dónde vive la copia viva:
+
+| Repo | Copia que lee Jellyfin |
+|---|---|
+| `vinilo/vinilo.m3u` | `/opt/dockerapps/jellyfin/config/vinilo.m3u` |
+| `vinilo/generar_epg.py` → salida | `/opt/dockerapps/jellyfin/config/vinilo-epg.xml` |
+
+**Al tocar cualquiera de los dos hay que copiar la salida a `/config` y
+refrescar**: `POST /ScheduledTasks/Running/<id de RefreshGuide>` (o *Panel →
+Tareas → Refresh Guide*). El sintonizador y el proveedor se dieron de alta por
+API (`/LiveTv/TunerHosts` y `/LiveTv/ListingProviders`); se revisan en *Panel
+→ Live TV*.
+
+La URL del canal es la **interna** (`http://icecast:8000/vinilo.ts`) a
+propósito: la pública está tras Authelia y Jellyfin no sabría autenticarse.
+Con el tocadiscos apagado no hay mount y el canal da error al abrirlo: es lo
+esperado, no hay nada que oír.
 
 ## Diagnóstico
 
