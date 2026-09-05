@@ -6,6 +6,6 @@
 # La construye "docker compose up -d" si no existe. Para actualizarla:
 #   docker compose build --pull snapserver && docker compose up -d snapserver vinilo
 FROM alpine
-RUN apk add --no-cache snapcast-server ffmpeg alsa-lib alsa-utils tzdata
+RUN apk add --no-cache snapcast-server ffmpeg alsa-lib alsa-utils tzdata jq
 COPY capturar.sh video.sh /usr/local/bin/
 RUN chmod +x /usr/local/bin/capturar.sh /usr/local/bin/video.sh

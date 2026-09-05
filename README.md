@@ -142,11 +142,26 @@ ningún canal, aunque esté en la pestaña Canales). Por eso hay dos piezas más
   publica como segundo mount, `/vinilo.ts` (MPEG-TS, H.264 720p a 3 fps +
   el MP3 copiado sin recodificar). Toma el audio del mount MP3, **no** de la
   entrada ALSA: si se cae, el audio de la casa sigue.
-  Cuesta **~22% de un core** mientras emite (medido), y prácticamente nada con
-  el tocadiscos apagado: entonces no hay mount que envolver y el bucle se
-  limita a preguntar cada 10 s. Si algún día molesta, la salida obvia es
-  codificar con VAAPI (`/dev/dri/renderD128`, como Jellyfin) o bajar la
-  resolución; a 3 fps y con imagen fija, x264 ya está en `ultrafast`.
+  Cuesta **~22% de un core** mientras emite (medido), y **0% en reposo**.
+
+  Se apaga solo, porque el conversor USB sigue enchufado y emitiendo silencio
+  aunque el plato esté apagado, y codificar vídeo 24 h al día para nadie no
+  tiene sentido:
+
+  | Situación | Qué hace |
+  |---|---|
+  | Nivel por encima de `VINILO_VIDEO_UMBRAL_DB` (−70 dB) | Arranca el canal (~2 s) |
+  | Por debajo, durante `VINILO_VIDEO_IDLE_MIN` (5 min), **sin oyentes** | Para el canal y retira el mount |
+  | Por debajo, pero **con alguien viendo** | Sigue emitiendo: no se corta a media escucha |
+
+  El umbral de arranque (−70 dB) es más sensible que el de "Sonando" (−50) a
+  propósito: con el plato girando y la aguja en un surco mudo ya se supera, o
+  sea que el canal está listo antes de que empiece la música. **La
+  contrapartida**: si abres el canal en Jellyfin con el plato parado, no
+  existe y da error. Pon el disco primero.
+
+  El nivel lo lee del `vinilo.json` que escribe el capturador (montado en solo
+  lectura), y los oyentes del `status-json.xsl` de Icecast.
   Para cambiar la imagen por una foto de verdad: sustituir `tocadiscos.png` y
   `docker compose restart vinilo-video`.
 - **`generar_epg.py`** genera la guía XMLTV (un bloque diario "Vinilo en
