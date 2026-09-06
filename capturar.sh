@@ -30,6 +30,10 @@ MOUNT="${VINILO_MOUNT:-/vinilo.mp3}"
 MOUNT_FLAC="${VINILO_MOUNT_FLAC:-/vinilo.flac}"
 ESTADO_JSON="${VINILO_ESTADO_JSON:-/estado/vinilo.json}"
 PAUSA="${VINILO_PAUSA:-/control/pausa}"
+# Bandera de un solo uso que deja el panel al pulsar "Escuchar": arranca la
+# emisión aunque no haya señal, para que quien abre la URL no se encuentre un
+# 404 mientras el plato calienta. A partir de ahí mandan la señal y los oyentes.
+FORZAR="${VINILO_FORZAR:-/control/forzar}"
 # Ganancia analógica de captura (control 'Mic', 0-35). Calibrada midiendo el
 # stream: 30 deja los picos en torno a -6 dBFS, con margen y sin recorte.
 GANANCIA="${VINILO_GANANCIA:-30}"
@@ -179,9 +183,26 @@ pid=""
 modo=""
 
 parar_ffmpeg() {
-    [ -n "$pid" ] || return 0
+    [ -n "$pid" ] || { pid=""; modo=""; return 0; }
     kill "$pid" 2>/dev/null || true
+    # Matar el subshell del pipeline NO arrastra a ffmpeg, que es su nieto y
+    # solo se entera cuando escribe en el pipe roto (con latidos cada 15 s,
+    # puede tardar). Hay que matarlo aparte y, sobre todo, ESPERAR a que
+    # suelte la tarjeta: si no, el siguiente arranque se encuentra la entrada
+    # ocupada ("cannot open audio device hw:N,0 (Resource busy)") y la captura
+    # no vuelve. Fallo real al quitar la pausa desde el panel.
+    pkill -TERM -x ffmpeg 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
+    i=0
+    while pkill -0 -x ffmpeg 2>/dev/null; do
+        i=$((i + 1))
+        if [ "$i" -gt 10 ]; then
+            pkill -KILL -x ffmpeg 2>/dev/null || true
+            sleep 1
+            break
+        fi
+        sleep 1
+    done
     pid=""
     modo=""
 }
@@ -264,19 +285,30 @@ while :; do
         }
         log_cambio "Tocadiscos: $ALSA_PATH -> hw:$card,0 (${RATE} Hz, estéreo)"
         configurar_mixer "$card"
+        # Transitorio: hasta la primera medida pasan $PERIODO segundos, y sin
+        # esto el widget se quedaría con el estado anterior (típicamente
+        # "Pausado", justo después de arrancarlo desde el panel).
+        escribir_estado "Arrancando" "—" "Activándose"
         arrancar_ffmpeg medida "$card"
         sleep "$SONDEO"
         continue
     fi
 
     # 5) Decidir el modo según la señal y quién esté escuchando.
-    if hay_senal || hay_oyentes; then
+    if hay_senal || hay_oyentes || [ -f "$FORZAR" ]; then
         silencio_desde=0
         if [ "$modo" != completo ]; then
-            log_cambio "Hay señal: emitiendo a Icecast y Snapcast."
+            if [ -f "$FORZAR" ]; then
+                log_cambio "Emisión pedida desde el panel: arrancando."
+            else
+                log_cambio "Hay señal: emitiendo a Icecast y Snapcast."
+            fi
             parar_ffmpeg
             arrancar_ffmpeg completo "$card"
         fi
+        # De un solo uso: ya está servida. Si el que la pidió se conecta, lo
+        # mantiene vivo hay_oyentes; si no, en $IDLE_MIN vuelve al reposo.
+        [ -f "$FORZAR" ] && rm -f "$FORZAR" 2>/dev/null
     elif [ "$modo" = completo ]; then
         [ "$silencio_desde" -eq 0 ] && silencio_desde="$(date +%s)"
         if [ $(( $(date +%s) - silencio_desde )) -ge $((IDLE_MIN * 60)) ]; then

@@ -6,12 +6,40 @@
 # Pausar libera además la entrada ALSA, así que sirve para grabar el plato
 # desde otro sitio.
 PAUSA="${VINILO_PAUSA:-/control/pausa}"
+FORZAR="${VINILO_FORZAR:-/control/forzar}"
 ESTADO="${VINILO_ESTADO_JSON:-/estado/vinilo.json}"
-STREAM="${VINILO_STREAM_URL:-/}"
+STREAM="${VINILO_STREAM_URL:-/vinilo.mp3}"
 
 case "${QUERY_STRING:-}" in
     *accion=parar*)    : > "$PAUSA" 2>/dev/null ;;
     *accion=arrancar*) rm -f "$PAUSA" 2>/dev/null ;;
+    *accion=escuchar*)
+        # En reposo no hay mount y el stream daría 404: se pide la emisión y
+        # se manda al oyente a una sala de espera de unos segundos.
+        rm -f "$PAUSA" 2>/dev/null
+        : > "$FORZAR" 2>/dev/null
+        printf 'Content-Type: text/html; charset=utf-8\r\n\r\n'
+        cat <<ESPERA
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="7; url=$STREAM">
+<title>Vinilo</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center;
+         background:#0f0f13; color:#e9e9ee; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; text-align:center; }
+  p { color:#8a8a95; }
+  a { color:#7dd3fc; }
+</style>
+</head>
+<body><div>
+  <h1>Arrancando la emisión…</h1>
+  <p>Unos segundos y empieza a sonar.</p>
+  <p><a href="$STREAM">Si no salta solo, tira de aquí</a></p>
+</div></body></html>
+ESPERA
+        exit 0 ;;
 esac
 
 # El estado lo publica capturar.sh cada 15 s; al pulsar un botón aún no le ha
@@ -76,7 +104,7 @@ cat <<HTML
     <p class="estado">$estado</p>
     <p class="datos">Nivel $nivel · Emisión: $emision</p>
     $boton
-    <a class="link" href="$STREAM">Escuchar &rarr;</a>
+    <a class="link" href="?accion=escuchar">Escuchar &rarr;</a>
   </div>
 </body>
 </html>

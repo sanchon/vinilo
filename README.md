@@ -60,7 +60,8 @@ en un par de segundos al detectar señal.
 
 | URL | Qué es |
 |---|---|
-| `https://tocadiscos.example.org` | El stream. Suena al abrirlo: un router aparte reescribe `/` a `/vinilo.mp3` sin redirigir |
+| `https://tocadiscos.example.org` | **El panel**: estado, botón de parar/arrancar y "Escuchar". La raíz ya no va al stream: desde que el capturador descansa sin señal, el mount no siempre existe y daba el 404 de Icecast |
+| `https://tocadiscos.example.org/vinilo.mp3` | El stream (también `.flac` y `.ts`) |
 | `https://snapcast.example.org` | Snapweb (`apps-config/traefik/rules/snapcast-rules.yml`, por fichero porque snapserver va en host network) |
 
 Authelia protege con una cookie de sesión, así que **desde fuera solo se puede
@@ -217,11 +218,20 @@ esperado, no hay nada que oír.
 | Desde Homepage o fuera de casa | `https://tocadiscos.example.org/control` (tras Authelia) |
 | En la LAN, sin login | `http://servidor.lan:8010/` |
 
-Muestra estado, nivel y modo de emisión, y tiene un único botón que alterna
-entre parar y arrancar. Por dentro solo toca `/opt/dockerapps/vinilo/control/
-pausa`: si el fichero existe, `capturar.sh` no arranca ningún ffmpeg y publica
-`Pausado`. El capturador lo ve en solo lectura; el único que escribe es el
-panel.
+Muestra estado, nivel y modo de emisión, con un botón que alterna entre parar
+y arrancar y un enlace **Escuchar**. Por dentro solo maneja dos ficheros en
+`/opt/dockerapps/vinilo/control/`:
+
+| Fichero | Quién lo crea | Qué hace |
+|---|---|---|
+| `pausa` | El botón | Mientras exista, `capturar.sh` no arranca ningún ffmpeg y publica `Pausado` |
+| `forzar` | El enlace *Escuchar* | Pide emisión aunque no haya señal. De un solo uso: lo borra el capturador al atenderlo |
+
+`forzar` existe porque en reposo no hay mount y el stream daría 404: al pulsar
+*Escuchar* se pide la emisión, el navegador pasa por una sala de espera de
+unos segundos y para entonces ya está sonando (medido: el mount aparece en
+~8 s). Si el oyente se queda, lo mantiene vivo el recuento de oyentes; si no,
+en `VINILO_IDLE_MIN` se vuelve al reposo.
 
 Dos detalles con su porqué, por si alguien los toca:
 
@@ -233,6 +243,12 @@ Dos detalles con su porqué, por si alguien los toca:
 - El estado `Pausado` se reescribe en cada vuelta del bucle y no solo al
   entrar en pausa: al matar ffmpeg, su parser todavía alcanza a publicar una
   última medida y dejaría el widget diciendo `En silencio`.
+- **Parar el pipeline no basta con matar el subshell**: ffmpeg es su nieto y
+  solo se entera cuando escribe en el pipe roto, lo que con latidos cada 15 s
+  puede tardar. Hay que matarlo aparte (`pkill -x ffmpeg`) y **esperar a que
+  suelte la tarjeta**, o el arranque siguiente se encuentra
+  `cannot open audio device hw:N,0 (Resource busy)` y la captura no vuelve.
+  Pasó de verdad al arrancar desde el panel.
 
 ## Diagnóstico
 
