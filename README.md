@@ -24,9 +24,33 @@ tocadiscos USB ──▶ [vinilo] ffmpeg ──┬──▶ [icecast] :8000/vini
 - **`vinilo`** — `capturar.sh`: resuelve la tarjeta ALSA por la **ruta del
   puerto USB** (`VINILO_ALSA_PATH` en `.env`), no por el índice de tarjeta,
   que baila entre arranques; el cacharro no tiene número de serie.
-  El tocadiscos se apaga cuando no se usa y entonces desaparece de `/dev/snd`:
-  el script **espera a que vuelva** (mirando cada 5 s) y lo publica como
-  `Apagado`. Al encenderlo, vuelve a emitir solo.
+  Si el aparato no está, **espera a que vuelva** (mirando cada 5 s) y lo
+  publica como `Apagado`.
+- **`vinilo-control`** — panel web con el estado y un botón de parar/arrancar,
+  para enlazarlo desde Homepage. Solo crea o borra un fichero-bandera; **no
+  tiene el socket de Docker** a propósito (dárselo a una página web es dar
+  root del host).
+
+### Los tres modos del capturador
+
+Apagar el plato **no** apaga el conversor USB: se alimenta del bus, así que
+sigue enumerado y capturando silencio. Codificar tres formatos para nadie
+costaba ~19% de un core las 24 horas, de ahí los modos:
+
+| Modo | Qué hace | CPU (medido) |
+|---|---|---|
+| **Emitiendo** | Todas las salidas: MP3, FLAC y el FIFO de Snapcast | ~19% de un core |
+| **Reposo** | Solo entrada ALSA y análisis de nivel, sin codificar nada. Es lo que permite enterarse de que ha vuelto la música | **2,9%** |
+| **Pausado** | Ni ffmpeg. Lo pone el botón del panel; libera la entrada ALSA, así que también sirve para grabar el plato desde otro sitio | **0%** |
+
+Pasa a *Emitiendo* en cuanto el nivel supera `VINILO_EMITIR_UMBRAL_DB`
+(−70 dB) **o** hay alguien escuchando, y vuelve a *Reposo* tras
+`VINILO_IDLE_MIN` (5 min) por debajo de ese umbral y sin oyentes. Mismo
+criterio que `vinilo-video`, que va de 22% a 0%.
+
+**La contrapartida**: con el plato parado no hay mounts. Si abres VLC o el
+canal de Jellyfin antes de bajar la aguja, no hay nada que oír; vuelve solo
+en un par de segundos al detectar señal.
 - **`icecast`** — imagen `libretime/icecast`. Contraseñas por variables de
   entorno (`.env`), sin fichero de config.
 - **`snapserver`** — imagen local `vinilo-local` (alpine + snapcast + ffmpeg),
@@ -185,6 +209,30 @@ La URL del canal es la **interna** (`http://icecast:8000/vinilo.ts`) a
 propósito: la pública está tras Authelia y Jellyfin no sabría autenticarse.
 Con el tocadiscos apagado no hay mount y el canal da error al abrirlo: es lo
 esperado, no hay nada que oír.
+
+## El panel de control
+
+| Dónde | URL |
+|---|---|
+| Desde Homepage o fuera de casa | `https://tocadiscos.example.org/control` (tras Authelia) |
+| En la LAN, sin login | `http://servidor.lan:8010/` |
+
+Muestra estado, nivel y modo de emisión, y tiene un único botón que alterna
+entre parar y arrancar. Por dentro solo toca `/opt/dockerapps/vinilo/control/
+pausa`: si el fichero existe, `capturar.sh` no arranca ningún ffmpeg y publica
+`Pausado`. El capturador lo ve en solo lectura; el único que escribe es el
+panel.
+
+Dos detalles con su porqué, por si alguien los toca:
+
+- El httpd de busybox (que viene en `busybox-extras`, no en el busybox base
+  de alpine) **no sabe usar un `.cgi` como índice**, así que la vía pública
+  usa un `replacepath` a `/control.cgi` — no un `stripprefix` — y la LAN se
+  cubre con un `index.html` que redirige. La query string, que es la que
+  lleva la acción del botón, se conserva.
+- El estado `Pausado` se reescribe en cada vuelta del bucle y no solo al
+  entrar en pausa: al matar ffmpeg, su parser todavía alcanza a publicar una
+  última medida y dejaría el widget diciendo `En silencio`.
 
 ## Diagnóstico
 

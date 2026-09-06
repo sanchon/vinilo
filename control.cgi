@@ -1,0 +1,83 @@
+#!/bin/sh
+# Panel de control del vinilo (contenedor "vinilo-control").
+#
+# Solo crea o borra un fichero-bandera que vigila capturar.sh. NO habla con
+# Docker a propósito: darle el socket a una página web es dar root del host.
+# Pausar libera además la entrada ALSA, así que sirve para grabar el plato
+# desde otro sitio.
+PAUSA="${VINILO_PAUSA:-/control/pausa}"
+ESTADO="${VINILO_ESTADO_JSON:-/estado/vinilo.json}"
+STREAM="${VINILO_STREAM_URL:-/}"
+
+case "${QUERY_STRING:-}" in
+    *accion=parar*)    : > "$PAUSA" 2>/dev/null ;;
+    *accion=arrancar*) rm -f "$PAUSA" 2>/dev/null ;;
+esac
+
+# El estado lo publica capturar.sh cada 15 s; al pulsar un botón aún no le ha
+# dado tiempo a reaccionar, así que la bandera manda en lo que se muestra.
+if [ -f "$PAUSA" ]; then
+    estado="Pausado"; nivel="—"; emision="Parada"
+else
+    estado=$(jq -r '.estado // "?"' "$ESTADO" 2>/dev/null || echo "?")
+    nivel=$(jq -r '.nivel // "—"' "$ESTADO" 2>/dev/null || echo "—")
+    emision=$(jq -r '.emision // "—"' "$ESTADO" 2>/dev/null || echo "—")
+    # Acabamos de quitar la pausa y el capturador aún no ha publicado: no
+    # enseñar el estado viejo, que confunde (la página se refresca sola).
+    if [ "$estado" = "Pausado" ]; then
+        estado="Arrancando…"; nivel="—"; emision="Activándose"
+    fi
+fi
+
+case "$estado" in
+    Sonando)      color="#4ade80" ;;
+    "Arrancando…") color="#7dd3fc" ;;
+    "En silencio") color="#facc15" ;;
+    Pausado)      color="#94a3b8" ;;
+    Apagado)      color="#94a3b8" ;;
+    *)            color="#f87171" ;;
+esac
+
+if [ -f "$PAUSA" ]; then
+    boton='<a class="btn on" href="?accion=arrancar">▶ Arrancar la captura</a>'
+else
+    boton='<a class="btn off" href="?accion=parar">⏸ Parar la captura</a>'
+fi
+
+printf 'Content-Type: text/html; charset=utf-8\r\n\r\n'
+cat <<HTML
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="15">
+<title>Vinilo</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center;
+         background:#0f0f13; color:#e9e9ee; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
+  .caja { width:min(92vw,420px); background:#17171d; border:1px solid #26262f; border-radius:16px; padding:28px; }
+  h1 { margin:0 0 4px; font-size:1.4rem; letter-spacing:.02em; }
+  .sub { margin:0 0 22px; color:#8a8a95; font-size:.85rem; }
+  .estado { font-size:2rem; font-weight:600; color:$color; margin:0 0 6px; }
+  .datos { color:#8a8a95; font-size:.9rem; margin:0 0 24px; }
+  .btn { display:block; text-align:center; text-decoration:none; padding:14px; border-radius:10px;
+         font-weight:600; margin-bottom:10px; }
+  .btn.off { background:#3a2326; color:#ffb4b4; border:1px solid #5b3238; }
+  .btn.on  { background:#16321f; color:#8ff0b0; border:1px solid #245735; }
+  .link { display:block; text-align:center; color:#8a8a95; text-decoration:none; font-size:.85rem; padding:8px; }
+</style>
+</head>
+<body>
+  <div class="caja">
+    <h1>Vinilo</h1>
+    <p class="sub">Tocadiscos USB · srv3</p>
+    <p class="estado">$estado</p>
+    <p class="datos">Nivel $nivel · Emisión: $emision</p>
+    $boton
+    <a class="link" href="$STREAM">Escuchar &rarr;</a>
+  </div>
+</body>
+</html>
+HTML

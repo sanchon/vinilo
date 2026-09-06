@@ -1,0 +1,9 @@
+<!doctype html>
+<!-- El httpd de busybox no admite un .cgi como índice de la raíz, así que la
+     raíz redirige al panel. Por la vía pública lo resuelve Traefik con un
+     replacepath a /control.cgi, y este fichero cubre el acceso directo por
+     LAN a http://servidor.lan:8010/ -->
+<meta charset="utf-8">
+<meta http-equiv="refresh" content="0; url=control.cgi">
+<title>Vinilo</title>
+<a href="control.cgi">Panel del vinilo</a>
