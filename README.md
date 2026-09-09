@@ -1,23 +1,15 @@
 # Tocadiscos USB → toda la casa
 
-Emite en directo lo que suena en el tocadiscos USB enchufado a srv3, por dos
-vías a la vez (una captura, dos salidas: la entrada ALSA solo admite **un**
-lector simultáneo).
-
-| Vía | Latencia | Para qué |
-|---|---|---|
-| **Icecast** (MP3 320 kbps) | 3-10 s | Cualquier trasto: navegador, VLC, apps de radio. Cero instalación. |
-| **Snapcast** (FLAC) | ~500 ms | Varias habitaciones **sincronizadas entre sí**. Requiere cliente snapclient. |
-
-No mezcles las dos vías en la misma habitación: van desfasadas varios segundos.
+Emite en directo lo que suena en el tocadiscos USB enchufado a srv3, vía
+Icecast (MP3 320 kbps y FLAC sin pérdida): cualquier trasto con navegador,
+VLC o apps de radio, sin instalar nada.
 
 ## Piezas
 
 ```
-tocadiscos USB ──▶ [vinilo] ffmpeg ──┬──▶ [icecast] :8000/vinilo.mp3 ──┐
-   (ALSA hw:N,0)                     └──▶ FIFO ──▶ [snapserver] :1704  │
-                                                                       │
-        [vinilo-video] imagen fija + audio copiado ◀──────────────────┘
+tocadiscos USB ──▶ [vinilo] ffmpeg ──▶ [icecast] :8000/vinilo.mp3 ──┐
+   (ALSA hw:N,0)                                                    │
+        [vinilo-video] imagen fija + audio copiado ◀────────────────┘
                     └──▶ [icecast] :8000/vinilo.ts ──▶ canal de Jellyfin
 ```
 
@@ -34,12 +26,12 @@ tocadiscos USB ──▶ [vinilo] ffmpeg ──┬──▶ [icecast] :8000/vini
 ### Los tres modos del capturador
 
 Apagar el plato **no** apaga el conversor USB: se alimenta del bus, así que
-sigue enumerado y capturando silencio. Codificar tres formatos para nadie
-costaba ~19% de un core las 24 horas, de ahí los modos:
+sigue enumerado y capturando silencio. Codificar para nadie costaba ~19% de
+un core las 24 horas, de ahí los modos:
 
 | Modo | Qué hace | CPU (medido) |
 |---|---|---|
-| **Emitiendo** | Todas las salidas: MP3, FLAC y el FIFO de Snapcast | ~19% de un core |
+| **Emitiendo** | Todas las salidas: MP3 y FLAC | ~19% de un core |
 | **Reposo** | Solo entrada ALSA y análisis de nivel, sin codificar nada. Es lo que permite enterarse de que ha vuelto la música | **2,9%** |
 | **Pausado** | Ni ffmpeg. Lo pone el botón del panel; libera la entrada ALSA, así que también sirve para grabar el plato desde otro sitio | **0%** |
 
@@ -53,8 +45,6 @@ canal de Jellyfin antes de bajar la aguja, no hay nada que oír; vuelve solo
 en un par de segundos al detectar señal.
 - **`icecast`** — imagen `libretime/icecast`. Contraseñas por variables de
   entorno (`.env`), sin fichero de config.
-- **`snapserver`** — imagen local `vinilo-local` (alpine + snapcast + ffmpeg),
-  `network_mode: host`. Config en `snapserver.conf`.
 
 **Publicado en Internet tras Authelia** (`one_factor`, grupo `admins`):
 
@@ -62,13 +52,10 @@ en un par de segundos al detectar señal.
 |---|---|
 | `https://tocadiscos.example.org` | **El panel**: estado, botón de parar/arrancar y "Escuchar". La raíz ya no va al stream: desde que el capturador descansa sin señal, el mount no siempre existe y daba el 404 de Icecast |
 | `https://tocadiscos.example.org/vinilo.mp3` | El stream (también `.flac` y `.ts`) |
-| `https://snapcast.example.org` | Snapweb (`apps-config/traefik/rules/snapcast-rules.yml`, por fichero porque snapserver va en host network) |
 
 Authelia protege con una cookie de sesión, así que **desde fuera solo se puede
 escuchar por navegador**: VLC y las apps de radio no saben autenticarse. Para
-esas, la URL directa de la LAN, que sigue abierta sin login. El protocolo
-nativo de snapclient (TCP 1704) tampoco pasa por el 443: para clientes nativos
-desde fuera, VPN.
+esas, la URL directa de la LAN, que sigue abierta sin login.
 
 ## Cómo escuchar
 
@@ -79,19 +66,11 @@ desde fuera, VPN.
 | Cualquiera con VLC | Medio → Abrir ubicación de red → la URL de la LAN |
 | Sin pérdida (VLC, navegador) | `http://servidor.lan:8000/vinilo.flac` (Ogg FLAC, solo LAN) |
 | FireTV / AndroidTV | VLC for Android → *Nueva transmisión* → la URL de la LAN |
-| Multiroom sincronizado | App **Snapcast** (Play Store / F-Droid), servidor `servidor.lan`. En PC: `snapclient -h servidor.lan` |
-| Control de volúmenes | `https://snapcast.example.org`, o `http://servidor.lan:1780` en la LAN |
-
-El descubrimiento automático (mDNS) está **desactivado**: pedía montar el
-socket de D-Bus del host dentro del contenedor. Por eso hay que teclear la IP
-una vez en cada cliente. Para activarlo: `mdns_enabled = true` en
-`snapserver.conf` + montar `/run/dbus` en el compose.
 
 ## Calidad del audio
 
 | Vía | Qué llega |
 |---|---|
-| Snapcast | FLAC 48 kHz/16 bit — **sin pérdida** |
 | `/vinilo.flac` | Ogg FLAC — **sin pérdida**, para VLC o navegador en la LAN |
 | `/vinilo.mp3` | MP3 320 kbps — el compatible con todo |
 | Canal de Jellyfin | ese mismo MP3, copiado sin recodificar dentro del TS |
@@ -256,7 +235,6 @@ Dos detalles con su porqué, por si alguien los toca:
 docker logs -n 30 vinilo                                   # ¿encuentra la tarjeta?
 cat /opt/dockerapps/homepage-status/vinilo.json            # estado que ve Homepage
 curl -s http://servidor.lan:8000/status-json.xsl | jq .       # ¿hay fuente conectada?
-docker logs -n 30 snapserver                               # clientes y stream
 ls -l /dev/snd/by-path/                                    # ¿sigue enchufado?
 ```
 
@@ -272,5 +250,5 @@ usarla desde otro sitio, `docker stop vinilo` primero.
 Se reconstruye a mano de higos a brevas:
 
 ```bash
-cd ~/microserver && docker compose build --pull snapserver && docker compose up -d snapserver vinilo
+cd ~/microserver && docker compose build --pull vinilo && docker compose up -d vinilo vinilo-video vinilo-control
 ```

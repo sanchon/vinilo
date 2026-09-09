@@ -5,11 +5,10 @@
 # vez y se reparte en varias salidas del mismo ffmpeg:
 #   - Icecast MP3  -> para cualquier trasto con navegador o VLC
 #   - Icecast FLAC -> lo mismo, sin pérdida
-#   - FIFO PCM     -> snapserver, para el multiroom sincronizado
 #   - nivel        -> RMS cada N segundos, para el JSON que pinta Homepage
 #
 # Tres modos, porque el conversor USB sigue enchufado (y capturando silencio)
-# aunque el plato esté apagado, y codificar tres formatos para nadie cuesta
+# aunque el plato esté apagado, y codificar formatos para nadie cuesta
 # ~19% de un core las 24 horas:
 #
 #   completo -> todas las salidas. Cuando hay señal, o alguien escuchando.
@@ -22,7 +21,6 @@ set -eu
 
 ALSA_PATH="${VINILO_ALSA_PATH:?falta VINILO_ALSA_PATH (ruta USB dentro de /dev/snd/by-path)}"
 : "${ICECAST_SOURCE_PASSWORD:?falta ICECAST_SOURCE_PASSWORD}"
-FIFO="${VINILO_FIFO:-/fifo/snapfifo}"
 RATE="${VINILO_RATE:-48000}"
 BITRATE="${VINILO_BITRATE:-320k}"
 ICECAST="${VINILO_ICECAST:-icecast:8000}"
@@ -155,12 +153,10 @@ ffmpeg_medida() {
 }
 
 # Todas las salidas.
-#   -y: el FIFO ya existe (lo crea snapserver) y ffmpeg se niega a abrir un
-#       fichero existente sin él; O_TRUNC no afecta a un FIFO.
 #   -password: mantiene la contraseña fuera de la URL, que ffmpeg sí imprime
 #       en sus mensajes de error.
 ffmpeg_completo() {
-    ffmpeg -hide_banner -loglevel info -nostats -nostdin -y \
+    ffmpeg -hide_banner -loglevel info -nostats -nostdin \
         -f alsa -ac 2 -ar "$RATE" -i "hw:$1,0" \
         -map 0:a -c:a libmp3lame -b:a "$BITRATE" \
             -f mp3 -content_type audio/mpeg \
@@ -173,7 +169,6 @@ ffmpeg_completo() {
             -ice_name "Vinilo (sin pérdida)" \
             -password "$ICECAST_SOURCE_PASSWORD" \
             "icecast://source@$ICECAST$MOUNT_FLAC" \
-        -map 0:a -c:a pcm_s16le -f s16le "$FIFO" \
         -map 0:a -af "asetnsamples=n=$((PERIODO * RATE)):p=0,astats=metadata=1:reset=1,ametadata=mode=print:key=lavfi.astats.Overall.RMS_level" \
             -f null /dev/null 2>&1
 }
@@ -277,12 +272,6 @@ while :; do
 
     # 4) Sin ffmpeg: arrancar midiendo (el modo barato) y aplicar el mixer.
     if [ -z "$pid" ]; then
-        [ -p "$FIFO" ] || {
-            escribir_estado "Error" "—" "Parada"
-            log_cambio "ERROR: no existe el FIFO $FIFO. ¿Arrancó snapserver?"
-            sleep "$ESPERA"
-            continue
-        }
         log_cambio "Tocadiscos: $ALSA_PATH -> hw:$card,0 (${RATE} Hz, estéreo)"
         configurar_mixer "$card"
         # Transitorio: hasta la primera medida pasan $PERIODO segundos, y sin
@@ -301,7 +290,7 @@ while :; do
             if [ -f "$FORZAR" ]; then
                 log_cambio "Emisión pedida desde el panel: arrancando."
             else
-                log_cambio "Hay señal: emitiendo a Icecast y Snapcast."
+                log_cambio "Hay señal: emitiendo a Icecast."
             fi
             parar_ffmpeg
             arrancar_ffmpeg completo "$card"
