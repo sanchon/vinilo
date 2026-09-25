@@ -1,23 +1,24 @@
-# Tocadiscos USB → toda la casa
+# Tocadiscos → toda la casa
 
-Emite en directo lo que suena en el tocadiscos USB enchufado a srv3, vía
+Emite en directo lo que suena en el tocadiscos conectado a srv3, vía
 Icecast (MP3 320 kbps y FLAC sin pérdida): cualquier trasto con navegador,
 VLC o apps de radio, sin instalar nada.
 
 ## Piezas
 
 ```
-tocadiscos USB ──▶ [vinilo] ffmpeg ──▶ [icecast] :8000/vinilo.mp3 ──┐
-   (ALSA hw:N,0)                                                    │
-        [vinilo-video] imagen fija + audio copiado ◀────────────────┘
+tocadiscos ──▶ jack frontal ──▶ [vinilo] ffmpeg ──▶ [icecast] :8000/vinilo.mp3 ──┐
+ (salida de línea)   (ALSA hw:N,0)                                               │
+        [vinilo-video] imagen fija + audio copiado ◀─────────────────────────────┘
                     └──▶ [icecast] :8000/vinilo.ts ──▶ canal de Jellyfin
 ```
 
-- **`vinilo`** — `capturar.sh`: resuelve la tarjeta ALSA por la **ruta del
-  puerto USB** (`VINILO_ALSA_PATH` en `.env`), no por el índice de tarjeta,
-  que baila entre arranques; el cacharro no tiene número de serie.
-  Si el aparato no está, **espera a que vuelva** (mirando cada 5 s) y lo
-  publica como `Apagado`.
+- **`vinilo`** — `capturar.sh`: resuelve la tarjeta ALSA por la **ruta de
+  `/dev/snd/by-path`** (`VINILO_ALSA_PATH` en `.env`), no por el índice de
+  tarjeta, que baila entre arranques. La entrada es la **tarjeta integrada**
+  del Lenovo (`pci-0000:00:1f.3`), así que la ruta es la del bus PCI y no
+  cambia nunca. Si la tarjeta no está, **espera a que vuelva** (mirando cada
+  5 s) y lo publica como `Apagado`.
 - **`vinilo-control`** — panel web con el estado y un botón de parar/arrancar,
   para enlazarlo desde Homepage. Solo crea o borra un fichero-bandera; **no
   tiene el socket de Docker** a propósito (dárselo a una página web es dar
@@ -25,9 +26,9 @@ tocadiscos USB ──▶ [vinilo] ffmpeg ──▶ [icecast] :8000/vinilo.mp3 �
 
 ### Los tres modos del capturador
 
-Apagar el plato **no** apaga el conversor USB: se alimenta del bus, así que
-sigue enumerado y capturando silencio. Codificar para nadie costaba ~19% de
-un core las 24 horas, de ahí los modos:
+Apagar el plato **no** quita la entrada: la tarjeta integrada está siempre
+ahí, capturando silencio. Codificar para nadie costaba ~19% de un core las
+24 horas, de ahí los modos:
 
 | Modo | Qué hace | CPU (medido) |
 |---|---|---|
@@ -75,22 +76,45 @@ esas, la URL directa de la LAN, que sigue abierta sin login.
 | `/vinilo.mp3` | MP3 320 kbps — el compatible con todo |
 | Canal de Jellyfin | ese mismo MP3, copiado sin recodificar dentro del TS |
 
-Ajustes del conversor. `capturar.sh` los reaplica **cada vez que el aparato
-aparece**, porque ALSA no los conserva al desenchufarlo:
+Ajustes del mixer. `capturar.sh` los reaplica **en cada arranque**, porque en
+el host no hay `alsactl` que restaure el estado de ALSA: tras un reinicio la
+entrada vuelve muteada y a cero.
 
-- **AGC desactivado.** Venía puesto de fábrica: subía la ganancia en los
-  pasajes suaves y frenaba los fuertes, que es justo lo que no se quiere con
-  música. Era lo que más daño hacía al sonido.
-- **Ganancia de captura fija en 30 de 35 (+18 dB)** (`VINILO_GANANCIA`),
-  calibrada midiendo el propio stream: deja los picos en torno a **−6 dBFS**
-  sin recorte (`Flat factor: 0`). Con el AGC quitado y la ganancia de fábrica
-  los picos se quedaban en −18 dB (se desperdiciaban bits); con el máximo, 35,
-  subían a −1,9 dB, demasiado justo para un disco más caliente.
+- **`Input Source` = `Mic`.** El ALC233 declara dos pines de micro frontales
+  y solo uno es el jack de verdad; `Mic 1` no trae señal (medido con el plato
+  sonando).
+- **Ganancia de captura fija en 20 de 63** (`VINILO_GANANCIA`), calibrada
+  midiendo el propio stream: deja los picos en torno a **−6 dBFS** sin recorte
+  (`Flat factor: 0`). El control va en pasos de 0,75 dB desde −17,25 dB.
+- **Filtro subsónico `highpass=20`** en las tres salidas y, sobre todo, por
+  delante del análisis de nivel: casi todo el ruido de esta entrada está por
+  debajo de 20 Hz, donde no hay música.
 
-El techo lo pone el hardware: el conversor C-Media captura **16 bit / 48 kHz**
-y no admite más (`cat /proc/asound/card1/stream0`). A partir de aquí, mejorar
-de verdad significa otro cacharro — un preamp de phono decente y una interfaz
-USB con mejor ADC.
+### Por qué la entrada integrada y no el USB del plato
+
+Hasta el **2026-09-25** se capturaba por el conversor **C-Media** del propio
+tocadiscos (USB). Se cambió a la **salida de línea del plato → jack frontal**
+tras medir las dos entradas con el mismo disco:
+
+| | C-Media (USB) | Integrada (ALC233) |
+|---|---|---|
+| Suelo de ruido, aguja levantada | −84 a −86 dB | **−88,9 dB** (con `highpass=20`) |
+| Sin filtrar | — | −75,9 dB, de los cuales −76,6 dB son **&lt; 20 Hz** |
+| Zumbido de red (50/100 Hz) | — | −110 / −118 dB: no hay lazo de masa |
+| Estéreo | sí | sí (L−R a solo 9,5 dB de L+R: imagen real) |
+| Formato | 16 bit / 48 kHz | 16 bit / 48 kHz |
+
+Es decir: **3–5 dB más limpia en la banda audible**, gratis y con un anclaje
+más estable (el bus PCI no depende de en qué puerto se enchufe nada). Lo que
+no mejora es el formato: sigue siendo 16/48. Para subir de ahí hace falta
+otro cacharro — un preamp de phono decente y una interfaz USB con mejor ADC.
+
+El jack frontal es **entrada de micro**, no line-in, pero funciona como tal:
+`Mic Boost` está a 0 dB y el pin admite nivel de línea de sobra (con la
+ganancia al mínimo los picos ya iban a −24 dBFS). Sigue con la polarización
+de micro puesta (`Pin-ctls: 0x24: IN VREF_80`); quitarla con `hda-verb`
+bajaría ese ruido subsónico en origen, pero exige `sudo` y no sobrevive a un
+reinicio, así que se resuelve con el filtro.
 
 ## Estado en Homepage
 
@@ -109,14 +133,14 @@ La entrada **Vinilo** del grupo *Aplicaciones* (definida en
 
 El JSON va a `/opt/dockerapps/homepage-status/`, que ya sirve el contenedor
 `homepage-status`. Los estados combinan las dos señales — si el aparato está
-encendido (presencia USB) y si entra audio (nivel RMS):
+encendida (presencia de la tarjeta) y si entra audio (nivel RMS):
 
 | `estado` | Qué significa |
 |---|---|
-| `Sonando` | Hay tocadiscos y entra señal por encima del umbral |
-| `En silencio` | Hay tocadiscos, pero sin señal: entre canciones, o sin disco puesto |
-| `Apagado` | El USB no está: tocadiscos apagado o desenchufado. **Es normal**, no una avería |
-| `Error` | ffmpeg se ha caído con el tocadiscos encendido. Esto sí hay que mirarlo (en rojo en Homepage) |
+| `Sonando` | Hay entrada y señal por encima del umbral |
+| `En silencio` | Hay entrada, pero sin señal: entre canciones, sin disco puesto, o con el plato apagado |
+| `Apagado` | La tarjeta no está. Con la integrada **no debería verse nunca**: si aparece, es que ha cambiado `VINILO_ALSA_PATH` o el codec no ha arrancado |
+| `Error` | ffmpeg se ha caído. Esto sí hay que mirarlo (en rojo en Homepage) |
 | `Arrancando` | Transitorio de los primeros 15 s, hasta la primera medida |
 
 No hay sondeo ni tarea programada: el latido lo genera el mismo ffmpeg que
@@ -148,9 +172,8 @@ ningún canal, aunque esté en la pestaña Canales). Por eso hay dos piezas más
   entrada ALSA: si se cae, el audio de la casa sigue.
   Cuesta **~22% de un core** mientras emite (medido), y **0% en reposo**.
 
-  Se apaga solo, porque el conversor USB sigue enchufado y emitiendo silencio
-  aunque el plato esté apagado, y codificar vídeo 24 h al día para nadie no
-  tiene sentido:
+  Se apaga solo, porque la entrada sigue capturando silencio aunque el plato
+  esté apagado, y codificar vídeo 24 h al día para nadie no tiene sentido:
 
   | Situación | Qué hace |
   |---|---|
@@ -187,7 +210,7 @@ API (`/LiveTv/TunerHosts` y `/LiveTv/ListingProviders`); se revisan en *Panel
 
 La URL del canal es la **interna** (`http://icecast:8000/vinilo.ts`) a
 propósito: la pública está tras Authelia y Jellyfin no sabría autenticarse.
-Con el tocadiscos apagado no hay mount y el canal da error al abrirlo: es lo
+Con el plato apagado no hay mount y el canal da error al abrirlo: es lo
 esperado, no hay nada que oír.
 
 ## El panel de control
@@ -238,8 +261,11 @@ curl -s http://servidor.lan:8000/status-json.xsl | jq .       # ¿hay fuente con
 ls -l /dev/snd/by-path/                                    # ¿sigue enchufado?
 ```
 
-**Si cambias el tocadiscos de puerto USB**: `ls /dev/snd/by-path/`, copia la
-ruta nueva a `VINILO_ALSA_PATH` en `.env` y `docker compose up -d vinilo`.
+**Si cambias la entrada de sitio** (otra tarjeta, o vuelta a un conversor
+USB): `ls /dev/snd/by-path/`, copia la ruta nueva a `VINILO_ALSA_PATH` en
+`.env` y `docker compose up -d vinilo`. Ojo: los controles del mixer que fija
+`configurar_mixer` (`Input Source`, `Capture`) son los del ALC233; otro
+cacharro tendrá otros y solo saldrán los AVISOS del log.
 
 Mientras `vinilo` esté en marcha ocupa la entrada de audio: para grabar o
 usarla desde otro sitio, `docker stop vinilo` primero.

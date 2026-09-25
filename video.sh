@@ -9,7 +9,7 @@
 # MP3 (-c:a copy, sin recodificar) en vez de abrir la entrada ALSA. Así, si
 # esto se cae o se satura, el audio de la casa no se entera.
 #
-# Codificar vídeo cuesta ~20% de un core, y el conversor USB sigue enchufado
+# Codificar vídeo cuesta ~20% de un core, y la entrada sigue capturando
 # (y emitiendo silencio) aunque el plato esté apagado: no tiene sentido pagar
 # eso 24 h al día. Por eso el canal se para cuando no entra señal, y vuelve
 # solo en cuanto la hay. Mientras alguien lo esté viendo NO se corta, aunque

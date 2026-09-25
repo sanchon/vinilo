@@ -1,5 +1,10 @@
 #!/bin/sh
-# Capturador del tocadiscos USB (contenedor "vinilo").
+# Capturador del tocadiscos (contenedor "vinilo").
+#
+# La salida de línea del plato entra por el jack frontal de srv3 (codec
+# Realtek ALC233 de la tarjeta integrada) usado como line-in. Hasta el
+# 2026-09-25 se capturaba por el conversor USB del propio tocadiscos; la
+# integrada mide 3-5 dB menos ruido en la banda audible (detalle en README).
 #
 # La entrada ALSA solo admite UN lector a la vez, así que se captura una sola
 # vez y se reparte en varias salidas del mismo ffmpeg:
@@ -7,7 +12,7 @@
 #   - Icecast FLAC -> lo mismo, sin pérdida
 #   - nivel        -> RMS cada N segundos, para el JSON que pinta Homepage
 #
-# Tres modos, porque el conversor USB sigue enchufado (y capturando silencio)
+# Tres modos, porque la entrada sigue capturando silencio
 # aunque el plato esté apagado, y codificar formatos para nadie cuesta
 # ~19% de un core las 24 horas:
 #
@@ -32,9 +37,15 @@ PAUSA="${VINILO_PAUSA:-/control/pausa}"
 # emisión aunque no haya señal, para que quien abre la URL no se encuentre un
 # 404 mientras el plato calienta. A partir de ahí mandan la señal y los oyentes.
 FORZAR="${VINILO_FORZAR:-/control/forzar}"
-# Ganancia analógica de captura (control 'Mic', 0-35). Calibrada midiendo el
-# stream: 30 deja los picos en torno a -6 dBFS, con margen y sin recorte.
-GANANCIA="${VINILO_GANANCIA:-30}"
+# Ganancia de captura (control 'Capture' del ALC233: 0-63, pasos de 0,75 dB
+# desde -17,25 dB). Calibrada midiendo el stream: 23 deja los picos en torno
+# a -6 dBFS, con margen y sin recorte.
+GANANCIA="${VINILO_GANANCIA:-20}"
+# Filtro subsónico. Casi todo el ruido de la entrada integrada vive por debajo
+# de 20 Hz (-76 dB sin filtrar, -89 dB con el filtro), donde no hay música:
+# solo rumble del plato y deriva del pin. Va SIEMPRE por delante del análisis
+# de nivel, o los umbrales de abajo se medirían contra ese ruido.
+FILTRO="highpass=f=${VINILO_HP_HZ:-20}"
 # Por encima de este RMS se considera que suena música y no ruido de fondo.
 UMBRAL="${VINILO_UMBRAL_DB:--50}"
 # Nivel a partir del cual merece la pena emitir (más sensible que el de
@@ -73,10 +84,11 @@ log_cambio() {
     echo "$1"
 }
 
-# Índice de tarjeta ALSA a partir de la ruta del puerto USB. El índice
-# (card 0, 1, ...) depende del orden de arranque y puede bailar; la ruta del
-# puerto no. El dispositivo no tiene número de serie, así que el puerto es el
-# único ancla estable (mismo criterio que las bahías de disco).
+# Índice de tarjeta ALSA a partir de la ruta del dispositivo. El índice
+# (card 0, 1, ...) depende del orden de arranque y puede bailar; la ruta de
+# /dev/snd/by-path no. Para la tarjeta integrada es la del bus PCI
+# (pci-0000:00:1f.3), que no cambia nunca (mismo criterio que las bahías de
+# disco).
 resolver_card() {
     ctrl=$(readlink -f "/dev/snd/by-path/$ALSA_PATH" 2>/dev/null || true)
     case "$ctrl" in
@@ -85,22 +97,24 @@ resolver_card() {
     esac
 }
 
-# El conversor viene de fábrica con el AGC puesto y una ganancia baja. Los
-# ajustes de ALSA no sobreviven a desenchufar el aparato, así que se reaplican
-# cada vez que aparece. Si fallan no se aborta: el audio es lo importante, pero
-# se avisa (nada de fallar en silencio).
+# La entrada arranca MUTEADA y a cero: en el host no hay alsactl que restaure
+# el estado del mixer tras un reinicio, así que lo fija el capturador cada vez.
+# Si falla no se aborta: el audio es lo importante, pero se avisa (nada de
+# fallar en silencio).
 configurar_mixer() {
-    # El AGC comprime la dinámica y bombea en los pasajes fuertes: para música
-    # es justo lo que no se quiere.
-    if amixer -c "$1" sset 'Auto Gain Control' off >/dev/null 2>&1; then
-        echo "Mixer: AGC desactivado."
+    # El codec declara dos pines de micro frontales y solo uno es el jack:
+    # 'Mic' trae señal, 'Mic 1' no (medido con el plato sonando).
+    if amixer -c "$1" sset 'Input Source' Mic >/dev/null 2>&1; then
+        echo "Mixer: entrada seleccionada ('Input Source' = Mic)."
     else
-        echo "AVISO: no pude desactivar el AGC (¿otro modelo de conversor?)." >&2
+        echo "AVISO: no pude seleccionar la entrada 'Mic'." >&2
     fi
-    if amixer -c "$1" sset 'Mic' "$GANANCIA" >/dev/null 2>&1; then
-        echo "Mixer: ganancia de captura fijada en $GANANCIA."
+    # 'Capture' es volumen + interruptor: hay que desmutear ("cap"), no basta
+    # con dar la ganancia.
+    if amixer -c "$1" sset 'Capture' "$GANANCIA" cap >/dev/null 2>&1; then
+        echo "Mixer: captura activada con ganancia $GANANCIA."
     else
-        echo "AVISO: no pude fijar la ganancia de captura en $GANANCIA." >&2
+        echo "AVISO: no pude activar la captura con ganancia $GANANCIA." >&2
     fi
 }
 
@@ -148,7 +162,7 @@ procesar_niveles() {
 ffmpeg_medida() {
     ffmpeg -hide_banner -loglevel info -nostats -nostdin \
         -f alsa -ac 2 -ar "$RATE" -i "hw:$1,0" \
-        -map 0:a -af "asetnsamples=n=$((PERIODO * RATE)):p=0,astats=metadata=1:reset=1,ametadata=mode=print:key=lavfi.astats.Overall.RMS_level" \
+        -map 0:a -af "$FILTRO,asetnsamples=n=$((PERIODO * RATE)):p=0,astats=metadata=1:reset=1,ametadata=mode=print:key=lavfi.astats.Overall.RMS_level" \
             -f null /dev/null 2>&1
 }
 
@@ -158,18 +172,18 @@ ffmpeg_medida() {
 ffmpeg_completo() {
     ffmpeg -hide_banner -loglevel info -nostats -nostdin \
         -f alsa -ac 2 -ar "$RATE" -i "hw:$1,0" \
-        -map 0:a -c:a libmp3lame -b:a "$BITRATE" \
+        -map 0:a -af "$FILTRO" -c:a libmp3lame -b:a "$BITRATE" \
             -f mp3 -content_type audio/mpeg \
             -ice_name "Vinilo" \
-            -ice_description "Tocadiscos USB de srv3" \
+            -ice_description "Tocadiscos de srv3" \
             -ice_genre "Vinyl" \
             -password "$ICECAST_SOURCE_PASSWORD" \
             "icecast://source@$ICECAST$MOUNT" \
-        -map 0:a -c:a flac -f ogg -content_type audio/ogg \
+        -map 0:a -af "$FILTRO" -c:a flac -f ogg -content_type audio/ogg \
             -ice_name "Vinilo (sin pérdida)" \
             -password "$ICECAST_SOURCE_PASSWORD" \
             "icecast://source@$ICECAST$MOUNT_FLAC" \
-        -map 0:a -af "asetnsamples=n=$((PERIODO * RATE)):p=0,astats=metadata=1:reset=1,ametadata=mode=print:key=lavfi.astats.Overall.RMS_level" \
+        -map 0:a -af "$FILTRO,asetnsamples=n=$((PERIODO * RATE)):p=0,astats=metadata=1:reset=1,ametadata=mode=print:key=lavfi.astats.Overall.RMS_level" \
             -f null /dev/null 2>&1
 }
 
@@ -240,7 +254,7 @@ while :; do
     if ! card=$(resolver_card); then
         parar_ffmpeg
         escribir_estado "Apagado" "—" "Parada"
-        log_cambio "Tocadiscos ausente en $ALSA_PATH (apagado o desenchufado); esperando a que vuelva."
+        log_cambio "Entrada de audio ausente en $ALSA_PATH; esperando a que vuelva."
         sleep "$ESPERA"
         continue
     fi
@@ -272,7 +286,7 @@ while :; do
 
     # 4) Sin ffmpeg: arrancar midiendo (el modo barato) y aplicar el mixer.
     if [ -z "$pid" ]; then
-        log_cambio "Tocadiscos: $ALSA_PATH -> hw:$card,0 (${RATE} Hz, estéreo)"
+        log_cambio "Entrada: $ALSA_PATH -> hw:$card,0 (${RATE} Hz, estéreo)"
         configurar_mixer "$card"
         # Transitorio: hasta la primera medida pasan $PERIODO segundos, y sin
         # esto el widget se quedaría con el estado anterior (típicamente
