@@ -278,3 +278,20 @@ Se reconstruye a mano de higos a brevas:
 ```bash
 cd ~/microserver && docker compose build --pull vinilo && docker compose up -d vinilo vinilo-video vinilo-control
 ```
+
+## Decisiones y lo descartado
+
+- **Snapcast** (multiroom sincronizado) se montó el 2026-09-05 y se quitó el
+  2026-09-09 porque no se usaba, no por un fallo técnico: funcionaba. Si se
+  pide multiroom, ya está probado.
+- **Conversor USB de salida**: el HRT Music Streamer II es un DAC de salida
+  (su `stream0` solo declara `Playback`); no puede digitalizar nada.
+- **Retasking del jack** (quitar `VREF_80` del pin 0x19): exige `hda-verb` y
+  CAP_SYS_RAWIO, que el contenedor no tiene ni con `/dev/snd` entero. No hace
+  falta, lo resuelve el filtro; y no sobrevive a un reinicio.
+- **Comparar dos entradas**: conectarlas a la vez, medirlas en paralelo con el
+  mismo pasaje, igualar los picos con la ganancia (lo que suena más alto
+  parece mejor) y emitir cada una a su mount (`/antiguo.flac`, `/nuevo.flac`)
+  como procesos sueltos dentro de `vinilo`.
+- **Pendiente**: probar el canal de Live TV en los dispositivos reales
+  (FireTV y AndroidTV).
