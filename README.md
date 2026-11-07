@@ -26,6 +26,8 @@ tocadiscos ──▶ USB (PCM2900C) ──▶ [vinilo] ffmpeg ──▶ [icecast
   para enlazarlo desde Homepage. Solo crea o borra un fichero-bandera; **no
   tiene el socket de Docker** a propósito (dárselo a una página web es dar
   root del host).
+- **`vinilo-reconocer`** — identifica lo que suena con Shazam (ver
+  «Reconocimiento»). Imagen propia, `vinilo-reconocer-local`.
 
 ### Los tres modos del capturador
 
@@ -268,6 +270,38 @@ propósito: la pública está tras Authelia y Jellyfin no sabría autenticarse.
 Con el plato apagado no hay mount y el canal da error al abrirlo: es lo
 esperado, no hay nada que oír.
 
+## Reconocimiento (Shazam)
+
+Desde el 2026-11-07, `vinilo-reconocer` (`reconocer/reconocer.py`, Python +
+**shazamio**, la API interna de Shazam: **no oficial**, decisión de Hugo;
+puede dejar de funcionar sin aviso y el resto del vinilo sigue igual) dice
+qué disco y qué canción suenan:
+
+- **Cuándo**: solo con la emisión activa y estado `Sonando`. Al pasar de
+  silencio a música y, mientras siga sonando, cada `VINILO_RECONOCER_SEG`
+  (90 s). Cada vez lee 12 s del mount MP3 (se conecta solo esos segundos, así
+  que no impide que el capturador pase a reposo) y se los manda a Shazam. Si
+  falla la red o Shazam, espera 5 min. Si no reconoce, mantiene el tema
+  anterior.
+- **Salidas**:
+  - `/opt/dockerapps/homepage-status/vinilo-tema.json`: canción, artista,
+    álbum, año, sello y portada (la de Apple, pedida a 800×800). `{}` sin
+    emisión.
+  - **Título del mount MP3** en Icecast (`/admin/metadata`, con la contraseña
+    de fuente): «Artista - Canción» en VLC y apps de radio. El FLAC (Ogg) y el
+    TS no lo llevan.
+  - **Guía de Jellyfin**: `video.sh` usa el álbum como programa («♪ Brothers
+    In Arms», artista · año · sello, con la portada como imagen) y la
+    refresca **al cambiar de disco**, no de canción.
+  - **Panel**: portada, canción, artista y álbum.
+- El álbum se limpia de coletillas de reedición digital («(Remastered)»,
+  «(40th Anniversary)», «(Deluxe Edition)»…): en el plato suena el disco.
+- Versiones fijadas en `reconocer/Dockerfile` (`shazamio==0.9.0`,
+  `shazamio_core==2.0.0`). Va aparte de `vinilo-local` porque
+  `shazamio_core` es Rust sin ruedas para alpine (musl).
+- Probado: «Love Over Gold» y «Brothers In Arms» de Dire Straits, a la
+  primera, con 12 s de MP3.
+
 ## El panel de control
 
 | Dónde | URL |
@@ -331,7 +365,7 @@ usarla desde otro sitio, `docker stop vinilo` primero.
 Se reconstruye a mano de higos a brevas:
 
 ```bash
-cd ~/microserver && docker compose build --pull vinilo && docker compose up -d vinilo vinilo-video vinilo-control
+cd ~/microserver && docker compose build --pull vinilo vinilo-reconocer && docker compose up -d vinilo vinilo-video vinilo-control vinilo-reconocer
 ```
 
 ## Decisiones y lo descartado
@@ -348,5 +382,9 @@ cd ~/microserver && docker compose build --pull vinilo && docker compose up -d v
   mismo pasaje, igualar los picos con la ganancia (lo que suena más alto
   parece mejor) y emitir cada una a su mount (`/antiguo.flac`, `/nuevo.flac`)
   como procesos sueltos dentro de `vinilo`.
+- **Canal de radio en Jellyfin** en vez de tele: el sintonizador M3U no
+  distingue radio de tele (no lee ningún atributo para eso y mete siempre
+  una pista de vídeo de relleno; mirado en el código, 2026-11-07). Un mount de
+  solo audio se veía en negro: por eso el canal lleva vídeo.
 - **Pendiente**: probar el canal de Live TV en los dispositivos reales
   (FireTV y AndroidTV).

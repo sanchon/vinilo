@@ -8,6 +8,7 @@
 PAUSA="${VINILO_PAUSA:-/control/pausa}"
 FORZAR="${VINILO_FORZAR:-/control/forzar}"
 ESTADO="${VINILO_ESTADO_JSON:-/estado/vinilo.json}"
+TEMA="${VINILO_TEMA_JSON:-/estado/vinilo-tema.json}"
 STREAM="${VINILO_STREAM_URL:-/vinilo.mp3}"
 
 case "${QUERY_STRING:-}" in
@@ -66,6 +67,19 @@ case "$estado" in
     *)            color="#f87171" ;;
 esac
 
+# Lo que suena, si vinilo-reconocer lo ha identificado (Shazam). @html escapa
+# lo que venga en los títulos.
+tema=""
+if [ ! -f "$PAUSA" ] && [ "$emision" = "Activa" ] && [ -s "$TEMA" ]; then
+    tema=$(jq -r 'select(.cancion != null and .cancion != "") |
+        "<div class=\"tema\">"
+        + (if (.portada // "") != "" then "<img src=\"\(.portada|@html)\" alt=\"\">" else "" end)
+        + "<p class=\"cancion\">\(.cancion|@html)</p>"
+        + "<p class=\"artista\">\(.artista // ""|@html)</p>"
+        + "<p class=\"album\">\(.album // ""|@html)\(if (.ano // "") != "" then " · " + (.ano|@html) else "" end)</p>"
+        + "</div>"' "$TEMA" 2>/dev/null || true)
+fi
+
 if [ -f "$PAUSA" ]; then
     boton='<a class="btn on" href="?accion=arrancar">▶ Arrancar la captura</a>'
 else
@@ -94,6 +108,12 @@ cat <<HTML
          font-weight:600; margin-bottom:10px; }
   .btn.off { background:#3a2326; color:#ffb4b4; border:1px solid #5b3238; }
   .btn.on  { background:#16321f; color:#8ff0b0; border:1px solid #245735; }
+  .tema { margin:0 0 22px; }
+  .tema img { width:100%; border-radius:10px; display:block; margin-bottom:12px; }
+  .tema p { margin:0; }
+  .cancion { font-size:1.15rem; font-weight:600; }
+  .artista { color:#c9c9d2; }
+  .album { color:#8a8a95; font-size:.85rem; }
   .link { display:block; text-align:center; color:#8a8a95; text-decoration:none; font-size:.85rem; padding:8px; }
 </style>
 </head>
@@ -103,6 +123,7 @@ cat <<HTML
     <p class="sub">Tocadiscos USB · srv3</p>
     <p class="estado">$estado</p>
     <p class="datos">Nivel $nivel · Emisión: $emision</p>
+    $tema
     $boton
     <a class="link" href="?accion=escuchar">Escuchar &rarr;</a>
   </div>
