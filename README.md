@@ -205,6 +205,11 @@ ningún canal, aunque esté en la pestaña Canales). Por eso hay dos piezas más
   | Nivel por encima de `VINILO_VIDEO_UMBRAL_DB` (−70 dB) | Arranca el canal (~2 s) |
   | Por debajo, durante `VINILO_VIDEO_IDLE_MIN` (5 min), **sin oyentes** | Para el canal y retira el mount |
   | Por debajo, pero **con alguien viendo** | Sigue emitiendo: no se corta a media escucha |
+  | Desaparece el MP3 (pausa desde el panel, capturador en reposo) | El canal termina al momento (`-shortest`) y la guía pasa a «Plato parado» |
+
+  Sin `-shortest`, el fondo infinito (bucle o imagen) mantenía vivo a ffmpeg
+  emitiendo vídeo mudo tras la pausa, y la guía seguía en «Sonando»
+  (visto el 2026-11-07).
 
   El umbral de arranque (−70 dB) es más sensible que el de "Sonando" (−50) a
   propósito: con el plato girando y la aguja en un surco mudo ya se supera, o

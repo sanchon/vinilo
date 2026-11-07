@@ -95,6 +95,10 @@ oyentes() {
 
 emitir() {
     if [ -f "$VIDEO" ]; then
+        # -shortest: el fondo es infinito, así que sin esto, al irse el audio
+        #     (pausa desde el panel, capturador en reposo) ffmpeg seguía
+        #     emitiendo vídeo mudo para siempre y la guía decía "Sonando".
+        #     Con él termina y el bucle marca el plato como parado.
         # -stream_loop -1: repite el clip sin fin, con marcas de tiempo
         #     continuas. -re lo lee a velocidad real (el audio ya llega en
         #     directo). Fotograma clave cada 2 s y GOP cerrado vienen hechos
@@ -102,7 +106,7 @@ emitir() {
         ffmpeg -hide_banner -loglevel warning -nostdin \
             -re -stream_loop -1 -i "$VIDEO" \
             -i "$FUENTE" \
-            -map 0:v -map 1:a -c:v copy -c:a copy \
+            -map 0:v -map 1:a -c:v copy -c:a copy -shortest \
             -f mpegts -content_type video/mp2t \
             -password "$ICECAST_SOURCE_PASSWORD" \
             "icecast://source@$ICECAST$MOUNT_TS" &
@@ -120,7 +124,7 @@ emitir() {
         -map 0:v -map 1:a \
         -c:v libx264 -preset ultrafast -tune stillimage -pix_fmt yuv420p \
         -g "$((FPS * 2))" -b:v 400k -maxrate 400k -bufsize 800k \
-        -c:a copy \
+        -c:a copy -shortest \
         -f mpegts -content_type video/mp2t \
         -password "$ICECAST_SOURCE_PASSWORD" \
         "icecast://source@$ICECAST$MOUNT_TS" &
