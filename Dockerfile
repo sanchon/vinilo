@@ -9,4 +9,6 @@ FROM alpine
 RUN apk add --no-cache ffmpeg alsa-lib alsa-utils tzdata jq busybox-extras
 COPY capturar.sh video.sh /usr/local/bin/
 COPY control.cgi httpd.conf index.html /www/
+# Logo del canal e imágenes de la guía de Jellyfin (las pide por HTTP).
+COPY img/ /www/img/
 RUN chmod +x /usr/local/bin/capturar.sh /usr/local/bin/video.sh /www/control.cgi

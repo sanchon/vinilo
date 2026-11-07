@@ -37,6 +37,24 @@ UMBRAL="${VINILO_VIDEO_UMBRAL_DB:--70}"
 IDLE_MIN="${VINILO_VIDEO_IDLE_MIN:-5}"
 SONDEO="${VINILO_VIDEO_SONDEO_SEG:-5}"
 
+# --- Guía de Jellyfin ------------------------------------------------------
+# La guía (XMLTV) dice si el plato está girando: al arrancar o parar el
+# canal se reescribe con un programa "Sonando un disco" o "Plato parado"
+# (cada uno con su imagen) y se pide a Jellyfin que refresque la guía
+# (~3 s; solo existe este canal). Va ligado al canal y no al nivel, así que
+# no oscila entre canciones: cambia como mucho al poner o quitar un disco.
+# Sin clave o sin fichero no se hace nada (el canal funciona igual).
+GUIA="${VINILO_GUIA:-/jellyfin/vinilo-epg.xml}"
+# Jellyfin copia el XMLTV a cache/xmltv/<id del proveedor>.xml y, mientras
+# esa copia sea reciente, la reutiliza SIN volver a leer GUIA: un refresco
+# sin borrarla no cambia nada (comprobado). Solo está este proveedor.
+GUIA_CACHE="${VINILO_GUIA_CACHE:-/jellyfin-cache-xmltv}"
+JELLYFIN="${VINILO_JELLYFIN_URL:-http://jellyfin:8096}"
+JELLYFIN_KEY="${VINILO_JELLYFIN_KEY:-}"
+# Imágenes servidas por vinilo-control (misma red de Docker que Jellyfin).
+IMG="${VINILO_IMG_URL:-http://vinilo-control:8010/img}"
+GUIA_ANOS="${VINILO_GUIA_ANOS:-3}"
+
 if [ -f "$VIDEO" ]; then
     echo "Fondo: vídeo en bucle $VIDEO (copiado sin recodificar)."
 elif [ -f "$IMAGEN" ]; then
@@ -109,6 +127,69 @@ emitir() {
     pid=$!
 }
 
+# Escribe la guía: hoy hasta ahora, bloque genérico; de ahora a pasado
+# mañana, el estado; y luego un bloque diario genérico durante años, para no
+# depender de ninguna tarea programada. Si el refresco falla, el estado viejo
+# caduca solo en ≤48 h y queda el genérico.
+# $1 = sonando | parado
+escribir_guia() {
+    TZ=UTC awk -v estado="$1" -v img="$IMG" -v anos="$GUIA_ANOS" '
+    function ts(t) { return strftime("%Y%m%d%H%M%S +0000", t) }
+    function prog(desde, hasta, titulo, desc, imagen) {
+        printf "  <programme start=\"%s\" stop=\"%s\" channel=\"vinilo\">\n", ts(desde), ts(hasta)
+        printf "    <title lang=\"es\">%s</title>\n    <desc lang=\"es\">%s</desc>\n", titulo, desc
+        printf "    <category lang=\"es\">Música</category>\n    <icon src=\"%s\" />\n  </programme>\n", imagen
+    }
+    BEGIN {
+        ahora = systime(); hoy = ahora - ahora % 86400
+        print "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+        print "<tv generator-info-name=\"microserver/vinilo\">"
+        print "  <channel id=\"vinilo\">"
+        print "    <display-name>Vinilo (tocadiscos)</display-name>"
+        printf "    <icon src=\"%s/logo.png\" />\n  </channel>\n", img
+        gt = "Vinilo en directo"; gd = "Lo que esté sonando en el tocadiscos de casa."
+        if (ahora > hoy) prog(hoy, ahora, gt, gd, img "/logo.png")
+        fin = hoy + 2 * 86400
+        if (estado == "sonando")
+            prog(ahora, fin, "♪ Sonando un disco", "El plato está girando: entra y escucha.", img "/sonando.png")
+        else
+            prog(ahora, fin, "Plato parado", "Ahora no suena nada. Pon un disco y el canal arranca solo en unos segundos.", img "/parado.png")
+        for (d = fin; d < hoy + anos * 365 * 86400; d += 86400) prog(d, d + 86400, gt, gd, img "/logo.png")
+        print "</tv>"
+    }' > "$GUIA.tmp" || return 1
+    # En el sitio, no con mv: el fichero es un bind mount y mv cambiaría el
+    # inodo (el contenedor seguiría viendo el viejo... y Jellyfin también).
+    cat "$GUIA.tmp" > "$GUIA" && rm -f "$GUIA.tmp"
+}
+
+refrescar_guia() {
+    auth="Authorization: MediaBrowser Token=\"$JELLYFIN_KEY\""
+    id=$(wget -q -O - --timeout=10 --header "$auth" "$JELLYFIN/ScheduledTasks" 2>/dev/null \
+        | jq -r '.[] | select(.Key == "RefreshGuide") | .Id' 2>/dev/null)
+    [ -n "$id" ] || return 1
+    rm -f "$GUIA_CACHE"/*.xml 2>/dev/null || true
+    wget -q -O /dev/null --timeout=10 --header "$auth" --post-data '' \
+        "$JELLYFIN/ScheduledTasks/Running/$id" 2>/dev/null
+}
+
+guia_estado=""      # lo último que se publicó con éxito
+guia_reintento=0    # epoch a partir del cual reintentar tras un fallo
+marcar_guia() {  # $1 = sonando | parado
+    [ -n "$JELLYFIN_KEY" ] && [ -f "$GUIA" ] || return 0
+    [ "$1" = "$guia_estado" ] && return 0
+    [ "$(date +%s)" -ge "$guia_reintento" ] || return 0
+    if escribir_guia "$1" && refrescar_guia; then
+        guia_estado="$1"
+        echo "Guía de Jellyfin: $1."
+    else
+        guia_reintento=$(( $(date +%s) + 60 ))
+        log_cambio "AVISO: no pude actualizar la guía de Jellyfin ($1); reintento en 60 s."
+    fi
+}
+
+[ -n "$JELLYFIN_KEY" ] && [ -f "$GUIA" ] \
+    || echo "AVISO: sin VINILO_JELLYFIN_KEY o sin $GUIA: la guía no mostrará el estado." >&2
+
 trap 'kill 0' INT TERM
 
 pid=""
@@ -130,11 +211,13 @@ while :; do
             log_cambio "Hay señal: arrancando el canal de vídeo en $MOUNT_TS."
             emitir
         fi
+        marcar_guia sonando
     elif [ -n "$pid" ]; then
         # Sin señal y emitiendo: cortar solo si nadie está viendo el canal.
         if [ "$(oyentes)" != "0" ]; then
             silencio_desde=0
             log_cambio "Sin señal, pero hay alguien viendo el canal: sigo emitiendo."
+            marcar_guia sonando
         else
             [ "$silencio_desde" -eq 0 ] && silencio_desde="$(date +%s)"
             if [ $(( $(date +%s) - silencio_desde )) -ge $((IDLE_MIN * 60)) ]; then
@@ -143,10 +226,14 @@ while :; do
                 wait "$pid" 2>/dev/null || true
                 pid=""
                 silencio_desde=0
+                marcar_guia parado
+            else
+                marcar_guia sonando
             fi
         fi
     else
         log_cambio "Sin señal (plato parado o apagado): canal de vídeo en reposo."
+        marcar_guia parado
     fi
 
     sleep "$SONDEO"

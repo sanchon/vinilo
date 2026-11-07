@@ -210,24 +210,45 @@ ningún canal, aunque esté en la pestaña Canales). Por eso hay dos piezas más
   propósito: con el plato girando y la aguja en un surco mudo ya se supera, o
   sea que el canal está listo antes de que empiece la música. **La
   contrapartida**: si abres el canal en Jellyfin con el plato parado, no
-  existe y da error. Pon el disco primero.
+  existe y da error. Pon el disco primero (la guía lo avisa: ver abajo).
 
   El nivel lo lee del `vinilo.json` que escribe el capturador (montado en solo
   lectura), y los oyentes del `status-json.xsl` de Icecast.
-- **`generar_epg.py`** genera la guía XMLTV (un bloque diario "Vinilo en
-  directo", 3 años por delante) para que el canal salga en la Guía. Está dado
-  de alta como proveedor de listados apuntando a `/config/vinilo-epg.xml`.
+- **La guía (XMLTV) con el estado del plato**, desde 2026-11-07. La escribe
+  el propio `vinilo-video` (`escribir_guia` en `video.sh`, awk) en
+  `/opt/dockerapps/jellyfin/config/vinilo-epg.xml`, que tiene montado (solo
+  ese fichero; se escribe en el sitio, no con `mv`, por ser bind mount):
+
+  | Cuándo | Programa «ahora» en Jellyfin |
+  |---|---|
+  | Arranca el canal (hay señal) | **♪ Sonando un disco**, imagen `sonando.png` |
+  | Se para (5 min sin señal ni oyentes), o arranca el contenedor sin señal | **Plato parado**, imagen `parado.png` (en gris) |
+
+  Tras escribirla **borra la copia que Jellyfin guarda en
+  `cache/xmltv/<id>.xml`** (si no, Jellyfin la reutiliza y no relee la guía:
+  pasó al probarlo) y lanza **Refresh Guide** por API (~3 s; solo hay este
+  canal) con su propia clave, `VINILO_JELLYFIN_KEY` (fila `vinilo` de
+  `ApiKeys`). Va ligado al arranque y parada del canal, no al nivel, así que
+  no oscila entre canciones. El bloque del estado dura hasta pasado mañana y
+  detrás van bloques diarios genéricos («Vinilo en directo») durante 3 años:
+  si un refresco falla (reintenta cada 60 s), el estado viejo caduca solo y
+  el canal nunca se queda sin guía.
+- **Logo e imágenes** (`img/`: `logo.png`, `sonando.png`, `parado.png`,
+  sacadas del clip): van dentro de la imagen y las sirve `vinilo-control` en
+  `http://vinilo-control:8010/img/`, que Jellyfin alcanza por la red de
+  Docker. El logo del canal lo dan `tvg-logo` en la m3u y `<icon>` en la guía.
 
 Ficheros y dónde vive la copia viva:
 
 | Repo | Copia que lee Jellyfin |
 |---|---|
-| `vinilo/vinilo.m3u` | `/opt/dockerapps/jellyfin/config/vinilo.m3u` |
-| `vinilo/generar_epg.py` → salida | `/opt/dockerapps/jellyfin/config/vinilo-epg.xml` |
+| `vinilo/vinilo.m3u` | `/opt/dockerapps/jellyfin/config/vinilo.m3u` (copia a mano) |
+| `escribir_guia` en `vinilo/video.sh` | `/opt/dockerapps/jellyfin/config/vinilo-epg.xml` (la escribe el contenedor) |
 
-**Al tocar cualquiera de los dos hay que copiar la salida a `/config` y
-refrescar**: `POST /ScheduledTasks/Running/<id de RefreshGuide>` (o *Panel →
-Tareas → Refresh Guide*). El sintonizador y el proveedor se dieron de alta por
+**Al tocar la m3u hay que copiarla a `/config` y refrescar**: `POST
+/ScheduledTasks/Running/<id de RefreshGuide>` (o *Panel → Tareas → Refresh
+Guide*). Al cambiar las imágenes: rebuild de la imagen y recrear
+`vinilo-control`. El sintonizador y el proveedor se dieron de alta por
 API (`/LiveTv/TunerHosts` y `/LiveTv/ListingProviders`); se revisan en *Panel
 → Live TV*.
 
