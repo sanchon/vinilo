@@ -100,8 +100,11 @@ usa. Los dos de abajo son los del ALC233 (entrada anterior):
 
 Desde el **2026-11-07**: tocadiscos nuevo, por su conversor USB PCM2900C
 (16 bit / 48 kHz, estéreo). Suelo con el plato parado: −88 dB RMS sin
-filtrar. Pendiente de medir con un disco (picos, umbrales) y compararlo con
-la integrada si hace falta (receta en «Decisiones»).
+filtrar. Con un disco (20 s, `highpass=20`): picos de **−12 dBFS**, RMS
+−29 dB, sin recorte (`Flat factor: 0`). Unos 6 dB por debajo del objetivo
+de −6 dBFS, pero en 16 bit eso no cuesta ruido apreciable y el conversor no
+tiene ganancia que subir: se deja así. Los umbrales (−50/−70 dB) siguen
+valiendo.
 
 Lo de abajo es del **plato anterior**. Hasta el **2026-09-25** se capturaba por el conversor **C-Media** del propio
 tocadiscos (USB). Se cambió a la **salida de línea del plato → jack frontal**
