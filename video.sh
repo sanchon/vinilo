@@ -2,14 +2,17 @@
 # Canal de vídeo del tocadiscos (contenedor "vinilo-video").
 #
 # Jellyfin es Live TV: espera vídeo. Con un stream de solo audio el canal se
-# ve como pantalla negra, así que aquí se monta una imagen fija + el audio y
-# se publica como un segundo mount de Icecast en MPEG-TS.
+# ve como pantalla negra, así que aquí se monta un vídeo en bucle (un plato
+# girando, vinilo.mp4) + el audio y se publica como un segundo mount de
+# Icecast en MPEG-TS. Si no está el vídeo, una imagen fija (tocadiscos.png).
 #
 # Va aparte del capturador A PROPÓSITO: toma el audio ya codificado del mount
 # MP3 (-c:a copy, sin recodificar) en vez de abrir la entrada ALSA. Así, si
 # esto se cae o se satura, el audio de la casa no se entera.
 #
-# Codificar vídeo cuesta ~20% de un core, y la entrada sigue capturando
+# El bucle de vídeo ya viene codificado (preparar_video.sh) y se copia tal
+# cual: casi gratis. La imagen fija, en cambio, hay que codificarla en
+# directo: ~20% de un core. Y la entrada sigue capturando
 # (y emitiendo silencio) aunque el plato esté apagado: no tiene sentido pagar
 # eso 24 h al día. Por eso el canal se para cuando no entra señal, y vuelve
 # solo en cuanto la hay. Mientras alguien lo esté viendo NO se corta, aunque
@@ -18,6 +21,7 @@ set -eu
 
 : "${ICECAST_SOURCE_PASSWORD:?falta ICECAST_SOURCE_PASSWORD}"
 IMAGEN="${VINILO_IMAGEN:-/imagen/tocadiscos.png}"
+VIDEO="${VINILO_VIDEO:-/imagen/vinilo.mp4}"
 ICECAST="${VINILO_ICECAST:-icecast:8000}"
 FUENTE="${VINILO_FUENTE:-http://$ICECAST/vinilo.mp3}"
 MOUNT_TS="${VINILO_MOUNT_TS:-/vinilo.ts}"
@@ -33,10 +37,14 @@ UMBRAL="${VINILO_VIDEO_UMBRAL_DB:--70}"
 IDLE_MIN="${VINILO_VIDEO_IDLE_MIN:-5}"
 SONDEO="${VINILO_VIDEO_SONDEO_SEG:-5}"
 
-[ -f "$IMAGEN" ] || {
-    echo "ERROR: no existe la imagen $IMAGEN. ¿Se montó el fichero en el compose?" >&2
+if [ -f "$VIDEO" ]; then
+    echo "Fondo: vídeo en bucle $VIDEO (copiado sin recodificar)."
+elif [ -f "$IMAGEN" ]; then
+    echo "AVISO: no está el vídeo $VIDEO; uso la imagen fija $IMAGEN." >&2
+else
+    echo "ERROR: no existe ni $VIDEO ni $IMAGEN. ¿Se montaron en el compose?" >&2
     exit 1
-}
+fi
 
 ultimo_log=""
 log_cambio() {
@@ -68,6 +76,22 @@ oyentes() {
 }
 
 emitir() {
+    if [ -f "$VIDEO" ]; then
+        # -stream_loop -1: repite el clip sin fin, con marcas de tiempo
+        #     continuas. -re lo lee a velocidad real (el audio ya llega en
+        #     directo). Fotograma clave cada 2 s y GOP cerrado vienen hechos
+        #     de preparar_video.sh: es lo que deja copiar sin recodificar.
+        ffmpeg -hide_banner -loglevel warning -nostdin \
+            -re -stream_loop -1 -i "$VIDEO" \
+            -i "$FUENTE" \
+            -map 0:v -map 1:a -c:v copy -c:a copy \
+            -f mpegts -content_type video/mp2t \
+            -password "$ICECAST_SOURCE_PASSWORD" \
+            "icecast://source@$ICECAST$MOUNT_TS" &
+        pid=$!
+        return
+    fi
+    # Imagen fija (respaldo).
     # -g: keyframe cada 2 s. Es lo que permite a Jellyfin engancharse rápido;
     #     con el GOP por defecto tardaría casi un minuto en dar imagen.
     # -c:a copy: el MP3 viaja tal cual dentro del TS, así esto solo codifica
