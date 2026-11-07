@@ -242,7 +242,7 @@ ningún canal, aunque esté en la pestaña Canales). Por eso hay dos piezas más
 
   | Cuándo | Programa «ahora» en Jellyfin |
   |---|---|
-  | Arranca el canal (hay señal) | **♪ Sonando un disco**, imagen `sonando.png` |
+  | Arranca el canal (hay señal) | **♪ Sonando un disco**, imagen `sonando.png`; en cuanto hay canción reconocida, **♪ Canción — Artista** (ver «Reconocimiento») |
   | Se para (5 min sin señal ni oyentes), o arranca el contenedor sin señal | **Plato parado**, imagen `parado.png` (en gris) |
 
   Tras escribirla **borra la copia que Jellyfin guarda en
@@ -250,7 +250,7 @@ ningún canal, aunque esté en la pestaña Canales). Por eso hay dos piezas más
   pasó al probarlo) y lanza **Refresh Guide** por API (~3 s; solo hay este
   canal) con su propia clave, `VINILO_JELLYFIN_KEY` (fila `vinilo` de
   `ApiKeys`). Va ligado al arranque y parada del canal, no al nivel, así que
-  no oscila entre canciones. El bloque del estado dura hasta pasado mañana y
+  no oscila en los silencios entre canciones. El bloque del estado dura hasta pasado mañana y
   detrás van bloques diarios genéricos («Vinilo en directo») durante 3 años:
   si un refresco falla (reintenta cada 60 s), el estado viejo caduca solo y
   el canal nunca se queda sin guía.
@@ -298,9 +298,11 @@ qué disco y qué canción suenan:
   - **Título del mount MP3** en Icecast (`/admin/metadata`, con la contraseña
     de fuente): «Artista - Canción [Álbum]» en VLC y apps de radio. El FLAC (Ogg) y el
     TS no lo llevan.
-  - **Guía de Jellyfin**: `video.sh` usa el álbum como programa («♪ Money for
-    Nothing», artista · año, con la portada como imagen) y la
-    refresca **al cambiar de disco**, no de canción.
+  - **Guía de Jellyfin**: el programa es **la canción y el artista** («♪
+    Tunnel of Love — Dire Straits»), con el disco y el año en la descripción
+    y la portada como imagen. Se refresca con **cada canción** (~3 s de
+    Jellyfin). Hasta el 2026-11-08 era el disco, pero la canción es lo fiable
+    (la da Shazam; el disco es una deducción) y lo útil (pedido de Hugo).
   - **Panel**: portada, canción, artista y álbum.
   - **Ficha para el canal de vídeo** (`ficha.py`, Pillow): 1280×720 con la
     portada sobre un fondo hecho con ella misma desenfocada, y canción,

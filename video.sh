@@ -55,8 +55,8 @@ JELLYFIN_KEY="${VINILO_JELLYFIN_KEY:-}"
 IMG="${VINILO_IMG_URL:-http://vinilo-control:8010/img}"
 GUIA_ANOS="${VINILO_GUIA_ANOS:-3}"
 # Lo que ha reconocido vinilo-reconocer (Shazam). Si existe, el programa
-# "Sonando" lleva el álbum, el artista y la portada; la guía se refresca al
-# cambiar de DISCO, no de canción (cada refresco son ~3 s de Jellyfin).
+# "Sonando" es la canción y el artista, con el disco en la descripción y la
+# portada; la guía se refresca con cada canción (~3 s de Jellyfin).
 TEMA_JSON="${VINILO_TEMA_JSON:-/estado/vinilo-tema.json}"
 
 if [ -f "$IMAGEN" ]; then
@@ -143,15 +143,15 @@ emitir() {
 # caduca solo en ≤48 h y queda el genérico.
 # $1 = sonando | parado. Con "sonando", el disco sale de $TEMA_JSON si lo hay.
 escribir_guia() {
-    album="" artista="" ano="" sello="" portada=""
+    cancion="" album="" artista="" ano="" portada=""
     if [ "$1" = sonando ] && [ -s "$TEMA_JSON" ]; then
+        cancion=$(jq -r '.cancion // ""' "$TEMA_JSON" 2>/dev/null || true)
         album=$(jq -r '.album // ""' "$TEMA_JSON" 2>/dev/null || true)
         artista=$(jq -r '.artista // ""' "$TEMA_JSON" 2>/dev/null || true)
         ano=$(jq -r '.ano // ""' "$TEMA_JSON" 2>/dev/null || true)
-        sello=$(jq -r '.sello // ""' "$TEMA_JSON" 2>/dev/null || true)
         portada=$(jq -r '.portada // ""' "$TEMA_JSON" 2>/dev/null || true)
     fi
-    ALBUM="$album" ARTISTA="$artista" ANO="$ano" SELLO="$sello" PORTADA="$portada" \
+    CANCION="$cancion" ALBUM="$album" ARTISTA="$artista" ANO="$ano" PORTADA="$portada" \
     TZ=UTC awk -v estado="$1" -v img="$IMG" -v anos="$GUIA_ANOS" '
     function ts(t) { return strftime("%Y%m%d%H%M%S +0000", t) }
     function x(t) { gsub(/&/, "\\&amp;", t); gsub(/</, "\\&lt;", t); gsub(/>/, "\\&gt;", t); gsub(/"/, "\\&quot;", t); return t }
@@ -170,12 +170,15 @@ escribir_guia() {
         gt = "Vinilo en directo"; gd = "Lo que esté sonando en el tocadiscos de casa."
         if (ahora > hoy) prog(hoy, ahora, gt, gd, img "/logo.png")
         fin = hoy + 2 * 86400
-        al = x(ENVIRON["ALBUM"]); ar = x(ENVIRON["ARTISTA"]); por = x(ENVIRON["PORTADA"])
-        if (estado == "sonando" && al != "") {
-            d = ar
-            if (ENVIRON["ANO"] != "") d = d " · " x(ENVIRON["ANO"])
-            if (ENVIRON["SELLO"] != "") d = d " · " x(ENVIRON["SELLO"])
-            prog(ahora, fin, "♪ " al, d ". Sonando en el tocadiscos (reconocido por Shazam).", por != "" ? por : img "/sonando.png")
+        ca = x(ENVIRON["CANCION"]); al = x(ENVIRON["ALBUM"]); ar = x(ENVIRON["ARTISTA"])
+        por = x(ENVIRON["PORTADA"])
+        if (estado == "sonando" && ca != "") {
+            # La canción (la da Shazam: lo fiable) y el artista en el título;
+            # el disco (deducido con MusicBrainz) en la descripción.
+            t = "♪ " ca; if (ar != "") t = t " — " ar
+            d = ""
+            if (al != "") { d = "Del disco «" al "»"; if (ENVIRON["ANO"] != "") d = d " (" x(ENVIRON["ANO"]) ")"; d = d ". " }
+            prog(ahora, fin, t, d "Sonando en el tocadiscos (reconocido por Shazam).", por != "" ? por : img "/sonando.png")
         } else if (estado == "sonando")
             prog(ahora, fin, "♪ Sonando un disco", "El plato está girando: entra y escucha.", img "/sonando.png")
         else
@@ -202,11 +205,11 @@ guia_estado=""      # lo último que se publicó con éxito
 guia_reintento=0    # epoch a partir del cual reintentar tras un fallo
 marcar_guia() {  # $1 = sonando | parado
     [ -n "$JELLYFIN_KEY" ] && [ -f "$GUIA" ] || return 0
-    # La clave incluye el disco: cambia de álbum -> se reescribe la guía.
+    # La clave incluye la canción: cada canción nueva reescribe la guía.
     clave="$1"
     if [ "$1" = sonando ] && [ -s "$TEMA_JSON" ]; then
-        disco=$(jq -r 'select((.album // "") != "") | "\(.album)|\(.artista // "")"' "$TEMA_JSON" 2>/dev/null || true)
-        [ -n "$disco" ] && clave="$1|$disco"
+        tema=$(jq -r 'select((.cancion // "") != "") | "\(.cancion)|\(.artista // "")|\(.album // "")"' "$TEMA_JSON" 2>/dev/null || true)
+        [ -n "$tema" ] && clave="$1|$tema"
     fi
     [ "$clave" = "$guia_estado" ] && return 0
     [ "$(date +%s)" -ge "$guia_reintento" ] || return 0
