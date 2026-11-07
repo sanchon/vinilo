@@ -7,18 +7,21 @@ VLC o apps de radio, sin instalar nada.
 ## Piezas
 
 ```
-tocadiscos ──▶ jack frontal ──▶ [vinilo] ffmpeg ──▶ [icecast] :8000/vinilo.mp3 ──┐
- (salida de línea)   (ALSA hw:N,0)                                               │
+tocadiscos ──▶ USB (PCM2900C) ──▶ [vinilo] ffmpeg ──▶ [icecast] :8000/vinilo.mp3 ──┐
+ (conversor propio)   (ALSA hw:N,0)                                               │
         [vinilo-video] imagen fija + audio copiado ◀─────────────────────────────┘
                     └──▶ [icecast] :8000/vinilo.ts ──▶ canal de Jellyfin
 ```
 
-- **`vinilo`** — `capturar.sh`: resuelve la tarjeta ALSA por la **ruta de
-  `/dev/snd/by-path`** (`VINILO_ALSA_PATH` en `.env`), no por el índice de
-  tarjeta, que baila entre arranques. La entrada es la **tarjeta integrada**
-  del Lenovo (`pci-0000:00:1f.3`), así que la ruta es la del bus PCI y no
-  cambia nunca. Si la tarjeta no está, **espera a que vuelva** (mirando cada
-  5 s) y lo publica como `Apagado`.
+- **`vinilo`** — `capturar.sh`: resuelve la tarjeta ALSA por su **nombre en
+  `/dev/snd/by-id`** (o, si no está ahí, en `/dev/snd/by-path`;
+  `VINILO_ALSA_PATH` en `.env`), no por el índice de tarjeta, que baila entre
+  arranques. Desde el **2026-11-07** la entrada es el **conversor USB del
+  tocadiscos nuevo** (TI/Burr-Brown PCM2900C,
+  `usb-BurrBrown_from_Texas_Instruments_USB_AUDIO_CODEC-00`): by-id no cambia
+  aunque se enchufe en otro puerto. Si la tarjeta no está (plato
+  desenchufado), **espera a que vuelva** (mirando cada 5 s) y lo publica como
+  `Apagado`.
 - **`vinilo-control`** — panel web con el estado y un botón de parar/arrancar,
   para enlazarlo desde Homepage. Solo crea o borra un fichero-bandera; **no
   tiene el socket de Docker** a propósito (dárselo a una página web es dar
@@ -26,8 +29,8 @@ tocadiscos ──▶ jack frontal ──▶ [vinilo] ffmpeg ──▶ [icecast] 
 
 ### Los tres modos del capturador
 
-Apagar el plato **no** quita la entrada: la tarjeta integrada está siempre
-ahí, capturando silencio. Codificar para nadie costaba ~19% de un core las
+Apagar el plato puede no quitar la entrada (con la integrada nunca la
+quitaba): la tarjeta sigue ahí, capturando silencio. Codificar para nadie costaba ~19% de un core las
 24 horas, de ahí los modos:
 
 | Modo | Qué hace | CPU (medido) |
@@ -78,7 +81,10 @@ esas, la URL directa de la LAN, que sigue abierta sin login.
 
 Ajustes del mixer. `capturar.sh` los reaplica **en cada arranque**, porque en
 el host no hay `alsactl` que restaure el estado de ALSA: tras un reinicio la
-entrada vuelve muteada y a cero.
+entrada vuelve muteada y a cero. Solo toca los controles que la tarjeta
+declare: el **PCM2900C no tiene ninguno de captura** (ganancia fija; el log
+dice «la tarjeta no tiene controles de captura») y `VINILO_GANANCIA` no se
+usa. Los dos de abajo son los del ALC233 (entrada anterior):
 
 - **`Input Source` = `Mic`.** El ALC233 declara dos pines de micro frontales
   y solo uno es el jack de verdad; `Mic 1` no trae señal (medido con el plato
@@ -90,9 +96,14 @@ entrada vuelve muteada y a cero.
   delante del análisis de nivel: casi todo el ruido de esta entrada está por
   debajo de 20 Hz, donde no hay música.
 
-### Por qué la entrada integrada y no el USB del plato
+### Historial de entradas
 
-Hasta el **2026-09-25** se capturaba por el conversor **C-Media** del propio
+Desde el **2026-11-07**: tocadiscos nuevo, por su conversor USB PCM2900C
+(16 bit / 48 kHz, estéreo). Suelo con el plato parado: −88 dB RMS sin
+filtrar. Pendiente de medir con un disco (picos, umbrales) y compararlo con
+la integrada si hace falta (receta en «Decisiones»).
+
+Lo de abajo es del **plato anterior**. Hasta el **2026-09-25** se capturaba por el conversor **C-Media** del propio
 tocadiscos (USB). Se cambió a la **salida de línea del plato → jack frontal**
 tras medir las dos entradas con el mismo disco:
 
@@ -139,7 +150,7 @@ encendida (presencia de la tarjeta) y si entra audio (nivel RMS):
 |---|---|
 | `Sonando` | Hay entrada y señal por encima del umbral |
 | `En silencio` | Hay entrada, pero sin señal: entre canciones, sin disco puesto, o con el plato apagado |
-| `Apagado` | La tarjeta no está. Con la integrada **no debería verse nunca**: si aparece, es que ha cambiado `VINILO_ALSA_PATH` o el codec no ha arrancado |
+| `Apagado` | La tarjeta no está: el USB del plato desenchufado (o el plato sin corriente, si alimenta el conversor), o `VINILO_ALSA_PATH` mal |
 | `Error` | ffmpeg se ha caído. Esto sí hay que mirarlo (en rojo en Homepage) |
 | `Arrancando` | Transitorio de los primeros 15 s, hasta la primera medida |
 
@@ -258,14 +269,14 @@ Dos detalles con su porqué, por si alguien los toca:
 docker logs -n 30 vinilo                                   # ¿encuentra la tarjeta?
 cat /opt/dockerapps/homepage-status/vinilo.json            # estado que ve Homepage
 curl -s http://servidor.lan:8000/status-json.xsl | jq .       # ¿hay fuente conectada?
-ls -l /dev/snd/by-path/                                    # ¿sigue enchufado?
+ls -l /dev/snd/by-id/ /dev/snd/by-path/                   # ¿sigue enchufado?
 ```
 
-**Si cambias la entrada de sitio** (otra tarjeta, o vuelta a un conversor
-USB): `ls /dev/snd/by-path/`, copia la ruta nueva a `VINILO_ALSA_PATH` en
-`.env` y `docker compose up -d vinilo`. Ojo: los controles del mixer que fija
-`configurar_mixer` (`Input Source`, `Capture`) son los del ALC233; otro
-cacharro tendrá otros y solo saldrán los AVISOS del log.
+**Si cambias la entrada** (otra tarjeta, o vuelta al jack frontal,
+`pci-0000:00:1f.3`): `ls /dev/snd/by-id/ /dev/snd/by-path/`, copia el nombre a
+`VINILO_ALSA_PATH` en `.env` y `docker compose up -d vinilo`.
+`configurar_mixer` solo fija `Input Source` y `Capture` si la tarjeta los
+tiene; otro cacharro con controles distintos necesitará retocarlo.
 
 Mientras `vinilo` esté en marcha ocupa la entrada de audio: para grabar o
 usarla desde otro sitio, `docker stop vinilo` primero.

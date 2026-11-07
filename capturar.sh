@@ -1,10 +1,11 @@
 #!/bin/sh
 # Capturador del tocadiscos (contenedor "vinilo").
 #
-# La salida de línea del plato entra por el jack frontal de srv3 (codec
-# Realtek ALC233 de la tarjeta integrada) usado como line-in. Hasta el
-# 2026-09-25 se capturaba por el conversor USB del propio tocadiscos; la
-# integrada mide 3-5 dB menos ruido en la banda audible (detalle en README).
+# Desde el 2026-11-07 el tocadiscos (nuevo) entra por su propio conversor USB
+# (TI/Burr-Brown PCM2900C), que no tiene mixer de captura: la ganancia es fija.
+# Antes, del 2026-09-25 a esa fecha, el plato anterior entraba por el jack
+# frontal de srv3 (Realtek ALC233). El script vale para las dos: el mixer solo
+# toca los controles que la tarjeta tenga (detalle en README).
 #
 # La entrada ALSA solo admite UN lector a la vez, así que se captura una sola
 # vez y se reparte en varias salidas del mismo ffmpeg:
@@ -24,7 +25,7 @@
 #               libera la entrada ALSA, así que también sirve para grabar.
 set -eu
 
-ALSA_PATH="${VINILO_ALSA_PATH:?falta VINILO_ALSA_PATH (ruta USB dentro de /dev/snd/by-path)}"
+ALSA_PATH="${VINILO_ALSA_PATH:?falta VINILO_ALSA_PATH (nombre dentro de /dev/snd/by-id o by-path)}"
 : "${ICECAST_SOURCE_PASSWORD:?falta ICECAST_SOURCE_PASSWORD}"
 RATE="${VINILO_RATE:-48000}"
 BITRATE="${VINILO_BITRATE:-320k}"
@@ -37,11 +38,11 @@ PAUSA="${VINILO_PAUSA:-/control/pausa}"
 # emisión aunque no haya señal, para que quien abre la URL no se encuentre un
 # 404 mientras el plato calienta. A partir de ahí mandan la señal y los oyentes.
 FORZAR="${VINILO_FORZAR:-/control/forzar}"
-# Ganancia de captura (control 'Capture' del ALC233: 0-63, pasos de 0,75 dB
-# desde -17,25 dB). Calibrada midiendo el stream: 23 deja los picos en torno
-# a -6 dBFS, con margen y sin recorte.
+# Ganancia de captura, solo si la tarjeta tiene control 'Capture' (el ALC233
+# sí: 0-63, pasos de 0,75 dB desde -17,25 dB; el PCM2900C no). Calibrada
+# midiendo el stream: 20 dejaba los picos en torno a -6 dBFS en el ALC233.
 GANANCIA="${VINILO_GANANCIA:-20}"
-# Filtro subsónico. Casi todo el ruido de la entrada integrada vive por debajo
+# Filtro subsónico. Casi todo el ruido de la entrada integrada vivía por debajo
 # de 20 Hz (-76 dB sin filtrar, -89 dB con el filtro), donde no hay música:
 # solo rumble del plato y deriva del pin. Va SIEMPRE por delante del análisis
 # de nivel, o los umbrales de abajo se medirían contra ese ruido.
@@ -84,13 +85,16 @@ log_cambio() {
     echo "$1"
 }
 
-# Índice de tarjeta ALSA a partir de la ruta del dispositivo. El índice
-# (card 0, 1, ...) depende del orden de arranque y puede bailar; la ruta de
-# /dev/snd/by-path no. Para la tarjeta integrada es la del bus PCI
-# (pci-0000:00:1f.3), que no cambia nunca (mismo criterio que las bahías de
-# disco).
+# Índice de tarjeta ALSA a partir del nombre estable del dispositivo. El
+# índice (card 0, 1, ...) depende del orden de arranque y puede bailar; los
+# symlinks de /dev/snd no. Se busca primero en by-id (un USB conserva el nombre
+# aunque cambie de puerto) y luego en by-path (la integrada solo tiene ruta
+# PCI, pci-0000:00:1f.3, que no cambia nunca).
 resolver_card() {
-    ctrl=$(readlink -f "/dev/snd/by-path/$ALSA_PATH" 2>/dev/null || true)
+    ctrl=""
+    for dir in /dev/snd/by-id /dev/snd/by-path; do
+        [ -e "$dir/$ALSA_PATH" ] && { ctrl=$(readlink -f "$dir/$ALSA_PATH"); break; }
+    done
     case "$ctrl" in
         */controlC[0-9]*) printf '%s' "${ctrl##*/controlC}" ;;
         *) return 1 ;;
@@ -101,21 +105,32 @@ resolver_card() {
 # el estado del mixer tras un reinicio, así que lo fija el capturador cada vez.
 # Si falla no se aborta: el audio es lo importante, pero se avisa (nada de
 # fallar en silencio).
+# Solo se tocan los controles que la tarjeta declara: un conversor USB como el
+# PCM2900C no tiene ninguno de captura y su ganancia es fija.
 configurar_mixer() {
-    # El codec declara dos pines de micro frontales y solo uno es el jack:
+    controles=$(amixer -c "$1" scontrols 2>/dev/null || true)
+    tocado=no
+    # ALC233: declara dos pines de micro frontales y solo uno es el jack:
     # 'Mic' trae señal, 'Mic 1' no (medido con el plato sonando).
-    if amixer -c "$1" sset 'Input Source' Mic >/dev/null 2>&1; then
-        echo "Mixer: entrada seleccionada ('Input Source' = Mic)."
-    else
-        echo "AVISO: no pude seleccionar la entrada 'Mic'." >&2
+    if printf '%s\n' "$controles" | grep -q "'Input Source'"; then
+        tocado=si
+        if amixer -c "$1" sset 'Input Source' Mic >/dev/null 2>&1; then
+            echo "Mixer: entrada seleccionada ('Input Source' = Mic)."
+        else
+            echo "AVISO: no pude seleccionar la entrada 'Mic'." >&2
+        fi
     fi
     # 'Capture' es volumen + interruptor: hay que desmutear ("cap"), no basta
     # con dar la ganancia.
-    if amixer -c "$1" sset 'Capture' "$GANANCIA" cap >/dev/null 2>&1; then
-        echo "Mixer: captura activada con ganancia $GANANCIA."
-    else
-        echo "AVISO: no pude activar la captura con ganancia $GANANCIA." >&2
+    if printf '%s\n' "$controles" | grep -q "'Capture'"; then
+        tocado=si
+        if amixer -c "$1" sset 'Capture' "$GANANCIA" cap >/dev/null 2>&1; then
+            echo "Mixer: captura activada con ganancia $GANANCIA."
+        else
+            echo "AVISO: no pude activar la captura con ganancia $GANANCIA." >&2
+        fi
     fi
+    [ "$tocado" = si ] || echo "Mixer: la tarjeta no tiene controles de captura; ganancia fija del conversor."
 }
 
 # Lee el stderr de ffmpeg, saca el RMS de las líneas de ametadata (una cada
