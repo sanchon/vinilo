@@ -35,7 +35,7 @@ ESPERA="${VINILO_ESPERA_SEG:-10}"
 UMBRAL="${VINILO_VIDEO_UMBRAL_DB:--70}"
 # Minutos por debajo del umbral (y sin nadie viendo) antes de cortar.
 IDLE_MIN="${VINILO_VIDEO_IDLE_MIN:-5}"
-SONDEO="${VINILO_VIDEO_SONDEO_SEG:-5}"
+SONDEO="${VINILO_VIDEO_SONDEO_SEG:-2}"
 
 # --- Guía de Jellyfin ------------------------------------------------------
 # La guía (XMLTV) dice si el plato está girando: al arrancar o parar el
@@ -81,6 +81,18 @@ hay_senal() {
     n="$(nivel_actual)"
     [ -n "$n" ] || return 1
     awk -v v="$n" -v u="$UMBRAL" 'BEGIN{exit !(v+0 > u+0)}'
+}
+
+# ¿Existe ya el mount MP3? El nivel alto llega ANTES que el MP3: el capturador
+# mide en reposo y tarda unos segundos en pasar a emitir. Arrancar sin él daba
+# 404, 10 s de espera y la guía diciendo "Sonando" con el canal sin existir
+# (Jellyfin fallaba al abrirlo; visto el 2026-11-07).
+hay_mp3() {
+    wget -q -O - --timeout=4 "http://$ICECAST/status-json.xsl" 2>/dev/null \
+        | jq -e --arg m "${FUENTE##*/}" '
+            [.icestats.source] | flatten
+            | any(.[]; .listenurl != null and (.listenurl | endswith("/" + $m)))' \
+            >/dev/null 2>&1
 }
 
 # Oyentes conectados al canal: mientras alguien lo esté viendo no se corta,
@@ -212,10 +224,14 @@ while :; do
     if hay_senal; then
         silencio_desde=0
         if [ -z "$pid" ]; then
-            log_cambio "Hay señal: arrancando el canal de vídeo en $MOUNT_TS."
-            emitir
+            if hay_mp3; then
+                log_cambio "Hay señal: arrancando el canal de vídeo en $MOUNT_TS."
+                emitir
+            else
+                log_cambio "Hay señal; espero a que el capturador publique el MP3."
+            fi
         fi
-        marcar_guia sonando
+        [ -n "$pid" ] && marcar_guia sonando
     elif [ -n "$pid" ]; then
         # Sin señal y emitiendo: cortar solo si nadie está viendo el canal.
         if [ "$(oyentes)" != "0" ]; then

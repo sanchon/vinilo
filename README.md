@@ -202,10 +202,16 @@ ningún canal, aunque esté en la pestaña Canales). Por eso hay dos piezas más
 
   | Situación | Qué hace |
   |---|---|
-  | Nivel por encima de `VINILO_VIDEO_UMBRAL_DB` (−70 dB) | Arranca el canal (~2 s) |
+  | Nivel por encima de `VINILO_VIDEO_UMBRAL_DB` (−70 dB) **y ya existe el MP3** | Arranca el canal (~2 s) |
   | Por debajo, durante `VINILO_VIDEO_IDLE_MIN` (5 min), **sin oyentes** | Para el canal y retira el mount |
   | Por debajo, pero **con alguien viendo** | Sigue emitiendo: no se corta a media escucha |
   | Desaparece el MP3 (pausa desde el panel, capturador en reposo) | El canal termina al momento (`-shortest`) y la guía pasa a «Plato parado» |
+
+  El nivel alto llega **antes** que el MP3 (el capturador mide en reposo y
+  tarda unos segundos en emitir): sin esperar al mount, el canal arrancaba
+  con 404, la guía ya decía «Sonando» y Jellyfin fallaba al abrirlo. Desde
+  que quitas la pausa hasta que el canal se puede abrir pasan ~20–25 s (15 s
+  de la primera medida + el paso a emitir + el sondeo de 2 s).
 
   Sin `-shortest`, el fondo infinito (bucle o imagen) mantenía vivo a ffmpeg
   emitiendo vídeo mudo tras la pausa, y la guía seguía en «Sonando»
