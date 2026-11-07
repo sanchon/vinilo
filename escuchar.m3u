@@ -3,3 +3,5 @@
 http://servidor.lan:8000/vinilo.mp3
 #EXTINF:-1 tvg-logo="http://servidor.lan:8010/img/logo.png",Vinilo (tocadiscos) · FLAC sin pérdida
 http://servidor.lan:8000/vinilo.flac
+#EXTINF:-1 tvg-logo="http://servidor.lan:8010/img/logo.png",Vinilo (tocadiscos) · con portada (vídeo)
+http://servidor.lan:8000/vinilo.ts

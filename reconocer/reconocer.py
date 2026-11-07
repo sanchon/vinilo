@@ -18,6 +18,8 @@ Art Archive (la del disco, no la de la reedición digital).
 Con el resultado:
   - /estado/vinilo-tema.json (canción, artista, álbum, año, portada), que leen
     el panel y vinilo-video (guía de Jellyfin);
+  - la ficha (ficha.py) que emite vinilo-video: portada, canción, artista y
+    disco en una imagen 1280x720;
   - "Artista - Canción [Álbum]" como título del mount MP3 en Icecast (VLC,
     apps de radio).
 
@@ -31,6 +33,7 @@ import json
 import logging
 import os
 import re
+import sys
 import time
 import urllib.error
 import urllib.parse
@@ -39,11 +42,17 @@ from base64 import b64encode
 
 from shazamio import Shazam
 
+# Se lanza con python -I, que no mete la carpeta del script en sys.path.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ficha  # noqa: E402
+
 ICECAST = os.environ.get("VINILO_ICECAST", "icecast:8000")
 MOUNT = os.environ.get("VINILO_MOUNT", "/vinilo.mp3")
 PASSWORD = os.environ["ICECAST_SOURCE_PASSWORD"]
 ESTADO = os.environ.get("VINILO_ESTADO_JSON", "/estado/vinilo.json")
 TEMA = os.environ.get("VINILO_TEMA_JSON", "/estado/vinilo-tema.json")
+# Ficha de «lo que suena» que emite vinilo-video como imagen (ficha.py).
+FICHA = os.environ.get("VINILO_FICHA", "/fondo/actual.png")
 INTERVALO = int(os.environ.get("VINILO_RECONOCER_SEG", "45"))
 CLIP = int(os.environ.get("VINILO_CLIP_SEG", "12"))
 SONDEO = 3
@@ -268,6 +277,15 @@ class Sesion:
         return self.disco
 
 
+async def pintar_ficha(tema):
+    if not os.path.isdir(os.path.dirname(FICHA)):
+        return
+    try:
+        await asyncio.to_thread(ficha.pintar, tema, FICHA)
+    except Exception as e:  # una ficha rota no debe tumbar el reconocedor
+        log(f"AVISO: no pude pintar la ficha ({type(e).__name__}: {e}).")
+
+
 def poner_titulo_icecast(texto):
     q = urllib.parse.urlencode({"mount": MOUNT, "mode": "updinfo", "charset": "UTF-8", "song": texto})
     req = urllib.request.Request(f"http://{ICECAST}/admin/metadata?{q}")
@@ -287,6 +305,7 @@ async def main():
     proxima = 0.0          # cuándo toca preguntar
     fallos_seguidos = 0
     escribir_tema({})
+    await pintar_ficha(None)
     log(f"Reconocedor en marcha: {MOUNT}, cada {INTERVALO} s mientras suene.")
 
     while True:
@@ -301,6 +320,7 @@ async def main():
                 actual = {}
                 sesion.reiniciar()
                 escribir_tema({})
+                await pintar_ficha(None)
             estado_previo = est.get("estado", "")
             await asyncio.sleep(SONDEO)
             continue
@@ -348,6 +368,7 @@ async def main():
                     tema["actualizado"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
                     actual = tema
                     escribir_tema(tema)
+                    await pintar_ficha(tema)
                     # Un solo texto libre (StreamTitle): el álbum va entre corchetes.
                     titulo = f"{tema['artista']} - {tema['cancion']}"
                     if tema.get("album"):

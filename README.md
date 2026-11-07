@@ -9,7 +9,7 @@ VLC o apps de radio, sin instalar nada.
 ```
 tocadiscos ──▶ USB (PCM2900C) ──▶ [vinilo] ffmpeg ──▶ [icecast] :8000/vinilo.mp3 ──┐
  (conversor propio)   (ALSA hw:N,0)                                               │
-        [vinilo-video] vídeo en bucle + audio copiado ◀─────────────────────────────┘
+        [vinilo-video] ficha con portada + audio copiado ◀─────────────────────────────┘
                     └──▶ [icecast] :8000/vinilo.ts ──▶ canal de Jellyfin
 ```
 
@@ -44,7 +44,7 @@ quitaba): la tarjeta sigue ahí, capturando silencio. Codificar para nadie costa
 Pasa a *Emitiendo* en cuanto el nivel supera `VINILO_EMITIR_UMBRAL_DB`
 (−70 dB) **o** hay alguien escuchando, y vuelve a *Reposo* tras
 `VINILO_IDLE_MIN` (5 min) por debajo de ese umbral y sin oyentes. Mismo
-criterio que `vinilo-video`, que con el vídeo en bucle va de ~1% a 0%.
+criterio que `vinilo-video`, que va de ~9% a 0%.
 
 **La contrapartida**: con el plato parado no hay mounts. Si abres VLC o el
 canal de Jellyfin antes de bajar la aguja, no hay nada que oír; vuelve solo
@@ -72,7 +72,7 @@ esas, la URL directa de la LAN, que sigue abierta sin login.
 | Cualquiera con VLC | Medio → Abrir ubicación de red → la URL de la LAN |
 | Sin pérdida (VLC, navegador) | `http://servidor.lan:8000/vinilo.flac` (Ogg FLAC, solo LAN) |
 | FireTV / AndroidTV | VLC for Android → *Nueva transmisión* → la URL de la LAN |
-| Dar de alta la emisora (VLC, apps de radio) | `http://servidor.lan:8010/vinilo.m3u`: MP3 y FLAC con nombre y logo (`escuchar.m3u`, servida por el panel; solo LAN) |
+| Dar de alta la emisora (VLC, apps de radio) | `http://servidor.lan:8010/vinilo.m3u`: MP3, FLAC y el canal con portada (vídeo), con nombre y logo (`escuchar.m3u`, servida por el panel; solo LAN) |
 
 Lo que suena viaja **dentro del MP3** (metadatos ICY): `StreamTitle='Artista -
 Canción [Álbum]'`, que es lo que enseñan VLC y las apps de radio (ver
@@ -188,22 +188,24 @@ Live TV espera **vídeo**: un canal de solo audio se ve como pantalla negra y,
 peor, **no aparece en la pestaña Guía si no hay EPG** (parece que no hay
 ningún canal, aunque esté en la pestaña Canales). Por eso hay dos piezas más:
 
-- **`vinilo-video`** envuelve el audio con un **vídeo en bucle** de un plato
-  girando (`vinilo.mp4`) y lo publica como segundo mount, `/vinilo.ts`
-  (MPEG-TS, H.264 720p + el MP3, **los dos copiados sin recodificar**). Toma
-  el audio del mount MP3, **no** de la entrada ALSA: si se cae, el audio de
-  la casa sigue. Si falta `vinilo.mp4`, vuelve a la imagen fija
-  `tocadiscos.png`, que sí hay que codificar en directo (~22% de un core).
+- **`vinilo-video`** envuelve el audio con una **imagen**, la **ficha de lo
+  que suena** (portada, canción, artista y disco; la pinta `vinilo-reconocer`,
+  ver «Reconocimiento»), y lo publica como segundo mount, `/vinilo.ts`
+  (MPEG-TS, H.264 720p a 2 fps + el MP3 copiado sin recodificar). También se
+  abre en VLC: es la forma de ver la portada fuera de Jellyfin. Toma el audio
+  del mount MP3, **no** de la entrada ALSA: si se cae, el audio de la casa
+  sigue. Cuesta **~9% de un core** emitiendo (medido), 0% en reposo.
 
-  **El vídeo** (desde 2026-11-07): clip de Mixkit (licencia libre,
-  «vinyl record playing a song», 47499), cortado a los **634 fotogramas**
-  (21 s), el punto que más se parece al primero (error medio 1,3 frente a
-  6,6 del último): la costura del bucle no se ve. `preparar_video.sh ORIGEN
-  [FOTOGRAMAS]` lo convierte una vez a 720p, sin audio, ~400 kb/s, con
-  fotograma clave cada 2 s y GOP cerrado; eso es lo que permite copiarlo en
-  bucle (`-stream_loop -1 -c:v copy`) con el DTS continuo entre vueltas
-  (comprobado). Para cambiarlo: el script y `docker compose restart
-  vinilo-video`.
+  La ficha (`/opt/dockerapps/vinilo/fondo/actual.png`) cambia en caliente:
+  el demuxer `image2` con `-loop 1` vuelve a abrir el fichero en cada
+  fotograma y el reconocedor la reemplaza con un rename atómico (comprobado:
+  cambia en plena emisión). Si al arrancar aún no existe, emite
+  `tocadiscos.png` y se reengancha a la ficha en cuanto aparece.
+
+  Del 2026-11-07 hubo unas horas un vídeo en bucle de un plato girando
+  (clip de Mixkit, copiado sin recodificar, ~1% de CPU); Hugo lo cambió por
+  la imagen con la portada. El clip y su `preparar_video.sh` están en el
+  historial de git.
 
   Se apaga solo, porque la entrada sigue capturando silencio aunque el plato
   esté apagado, y codificar vídeo 24 h al día para nadie no tiene sentido:
@@ -221,7 +223,7 @@ ningún canal, aunque esté en la pestaña Canales). Por eso hay dos piezas más
   que quitas la pausa hasta que el canal se puede abrir pasan ~20–25 s (15 s
   de la primera medida + el paso a emitir + el sondeo de 2 s).
 
-  Sin `-shortest`, el fondo infinito (bucle o imagen) mantenía vivo a ffmpeg
+  Sin `-shortest`, el fondo infinito (la imagen en bucle) mantenía vivo a ffmpeg
   emitiendo vídeo mudo tras la pausa, y la guía seguía en «Sonando»
   (visto el 2026-11-07).
 
@@ -300,6 +302,11 @@ qué disco y qué canción suenan:
     Nothing», artista · año, con la portada como imagen) y la
     refresca **al cambiar de disco**, no de canción.
   - **Panel**: portada, canción, artista y álbum.
+  - **Ficha para el canal de vídeo** (`ficha.py`, Pillow): 1280×720 con la
+    portada sobre un fondo hecho con ella misma desenfocada, y canción,
+    artista y disco a la derecha (cortados con «…» si no caben). Sin tema, el
+    plato con «♪ Sonando». En `/opt/dockerapps/vinilo/fondo/actual.png`
+    (montado en `vinilo-video`, solo lectura).
 - **Qué disco es: MusicBrainz, no Shazam.** Shazam acierta la canción, pero
   el álbum que da es uno cualquiera de los que la contienen («Tunnel of Love»
   salió como el recopilatorio *Private Investigations* de 2005 cuando sonaba

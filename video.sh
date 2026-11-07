@@ -2,31 +2,31 @@
 # Canal de vídeo del tocadiscos (contenedor "vinilo-video").
 #
 # Jellyfin es Live TV: espera vídeo. Con un stream de solo audio el canal se
-# ve como pantalla negra, así que aquí se monta un vídeo en bucle (un plato
-# girando, vinilo.mp4) + el audio y se publica como un segundo mount de
-# Icecast en MPEG-TS. Si no está el vídeo, una imagen fija (tocadiscos.png).
+# ve como pantalla negra, así que aquí se monta una imagen + el audio y se
+# publica como un segundo mount de Icecast en MPEG-TS (también lo abre VLC).
+# La imagen es la ficha de «lo que suena» (portada, canción, disco) que pinta
+# vinilo-reconocer; si no la hay, tocadiscos.png.
 #
 # Va aparte del capturador A PROPÓSITO: toma el audio ya codificado del mount
 # MP3 (-c:a copy, sin recodificar) en vez de abrir la entrada ALSA. Así, si
 # esto se cae o se satura, el audio de la casa no se entera.
 #
-# El bucle de vídeo ya viene codificado (preparar_video.sh) y se copia tal
-# cual: casi gratis. La imagen fija, en cambio, hay que codificarla en
-# directo: ~20% de un core. Y la entrada sigue capturando
-# (y emitiendo silencio) aunque el plato esté apagado: no tiene sentido pagar
-# eso 24 h al día. Por eso el canal se para cuando no entra señal, y vuelve
-# solo en cuanto la hay. Mientras alguien lo esté viendo NO se corta, aunque
-# el disco esté entre canciones.
+# Codificar la imagen cuesta ~8% de un core a 2 fps. Y la entrada sigue
+# capturando (y emitiendo silencio) aunque el plato esté apagado: no tiene
+# sentido pagar eso 24 h al día. Por eso el canal se para cuando no entra
+# señal, y vuelve solo en cuanto la hay. Mientras alguien lo esté viendo NO
+# se corta, aunque el disco esté entre canciones.
 set -eu
 
 : "${ICECAST_SOURCE_PASSWORD:?falta ICECAST_SOURCE_PASSWORD}"
 IMAGEN="${VINILO_IMAGEN:-/imagen/tocadiscos.png}"
-VIDEO="${VINILO_VIDEO:-/imagen/vinilo.mp4}"
+# Ficha de «lo que suena» (portada, canción, disco) que pinta vinilo-reconocer.
+FICHA="${VINILO_FICHA:-/fondo/actual.png}"
 ICECAST="${VINILO_ICECAST:-icecast:8000}"
 FUENTE="${VINILO_FUENTE:-http://$ICECAST/vinilo.mp3}"
 MOUNT_TS="${VINILO_MOUNT_TS:-/vinilo.ts}"
 ESTADO_JSON="${VINILO_ESTADO_JSON:-/estado/vinilo.json}"
-FPS="${VINILO_FPS:-3}"
+FPS="${VINILO_FPS:-2}"
 ESPERA="${VINILO_ESPERA_SEG:-10}"
 # Nivel por debajo del cual se considera que no hay nada que emitir. Más
 # sensible que el umbral de "Sonando" (-50 dB) a propósito: con el plato
@@ -59,12 +59,10 @@ GUIA_ANOS="${VINILO_GUIA_ANOS:-3}"
 # cambiar de DISCO, no de canción (cada refresco son ~3 s de Jellyfin).
 TEMA_JSON="${VINILO_TEMA_JSON:-/estado/vinilo-tema.json}"
 
-if [ -f "$VIDEO" ]; then
-    echo "Fondo: vídeo en bucle $VIDEO (copiado sin recodificar)."
-elif [ -f "$IMAGEN" ]; then
-    echo "AVISO: no está el vídeo $VIDEO; uso la imagen fija $IMAGEN." >&2
+if [ -f "$IMAGEN" ]; then
+    echo "Imagen: la ficha $FICHA si la hay; si no, $IMAGEN."
 else
-    echo "ERROR: no existe ni $VIDEO ni $IMAGEN. ¿Se montaron en el compose?" >&2
+    echo "ERROR: no existe $IMAGEN. ¿Se montó en el compose?" >&2
     exit 1
 fi
 
@@ -110,36 +108,28 @@ oyentes() {
 }
 
 emitir() {
-    if [ -f "$VIDEO" ]; then
-        # -shortest: el fondo es infinito, así que sin esto, al irse el audio
-        #     (pausa desde el panel, capturador en reposo) ffmpeg seguía
-        #     emitiendo vídeo mudo para siempre y la guía decía "Sonando".
-        #     Con él termina y el bucle marca el plato como parado.
-        # -stream_loop -1: repite el clip sin fin, con marcas de tiempo
-        #     continuas. -re lo lee a velocidad real (el audio ya llega en
-        #     directo). Fotograma clave cada 2 s y GOP cerrado vienen hechos
-        #     de preparar_video.sh: es lo que deja copiar sin recodificar.
-        ffmpeg -hide_banner -loglevel warning -nostdin \
-            -re -stream_loop -1 -i "$VIDEO" \
-            -i "$FUENTE" \
-            -map 0:v -map 1:a -c:v copy -c:a copy -shortest \
-            -f mpegts -content_type video/mp2t \
-            -password "$ICECAST_SOURCE_PASSWORD" \
-            "icecast://source@$ICECAST$MOUNT_TS" &
-        pid=$!
-        return
-    fi
-    # Imagen fija (respaldo).
+    # La ficha si está; si no, la imagen fija de siempre. Se decide al
+    # arrancar, pero la ficha se puede cambiar en caliente: el demuxer image2
+    # con -loop 1 vuelve a abrir el fichero en cada fotograma, y
+    # vinilo-reconocer la reemplaza con un rename atómico (comprobado).
+    img="$IMAGEN"
+    [ -s "$FICHA" ] && img="$FICHA"
+    img_actual="$img"
+    # -shortest: el fondo es infinito, así que sin esto, al irse el audio
+    #     (pausa desde el panel, capturador en reposo) ffmpeg seguía
+    #     emitiendo vídeo mudo para siempre y la guía decía "Sonando".
+    #     Con él termina y el bucle marca el plato como parado.
     # -g: keyframe cada 2 s. Es lo que permite a Jellyfin engancharse rápido;
     #     con el GOP por defecto tardaría casi un minuto en dar imagen.
-    # -c:a copy: el MP3 viaja tal cual dentro del TS, así esto solo codifica
-    #     una imagen que no cambia (unos pocos kb/s de vídeo real).
+    # -c:a copy: el MP3 viaja tal cual dentro del TS; solo se codifica una
+    #     imagen casi siempre igual, a $FPS fps (~8% de un core medido a 2).
     ffmpeg -hide_banner -loglevel warning -nostdin \
-        -re -loop 1 -framerate "$FPS" -i "$IMAGEN" \
+        -re -f image2 -loop 1 -framerate "$FPS" -i "$img" \
         -i "$FUENTE" \
         -map 0:v -map 1:a \
-        -c:v libx264 -preset ultrafast -tune stillimage -pix_fmt yuv420p \
-        -g "$((FPS * 2))" -b:v 400k -maxrate 400k -bufsize 800k \
+        -vf "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,format=yuv420p" \
+        -c:v libx264 -preset ultrafast -tune stillimage \
+        -g "$((FPS * 2))" -b:v 600k -maxrate 600k -bufsize 1200k \
         -c:a copy -shortest \
         -f mpegts -content_type video/mp2t \
         -password "$ICECAST_SOURCE_PASSWORD" \
@@ -235,6 +225,7 @@ marcar_guia() {  # $1 = sonando | parado
 trap 'kill 0' INT TERM
 
 pid=""
+img_actual=""
 silencio_desde=0
 
 while :; do
@@ -245,6 +236,16 @@ while :; do
         log_cambio "El canal de vídeo se ha cortado; vuelve en cuanto haya audio."
         sleep "$ESPERA"
         continue
+    fi
+
+    # Emitiendo con la imagen de respaldo y ya hay ficha (al arrancar a la vez
+    # que vinilo-reconocer, que aún no la había pintado): reengancharse.
+    if [ -n "$pid" ] && [ "$img_actual" != "$FICHA" ] && [ -s "$FICHA" ]; then
+        log_cambio "Ya hay ficha: reinicio la emisión para usarla."
+        kill "$pid" 2>/dev/null || true
+        pkill -TERM -x ffmpeg 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+        pid=""
     fi
 
     if hay_senal; then
