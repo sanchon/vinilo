@@ -57,6 +57,19 @@ UMBRAL_EMITIR="${VINILO_EMITIR_UMBRAL_DB:--70}"
 IDLE_MIN="${VINILO_IDLE_MIN:-5}"
 # Cada cuántos segundos se recalcula el nivel (un frame de audio por medida).
 PERIODO="${VINILO_ESTADO_SEG:-15}"
+# Cambio de pista, para que vinilo-reconocer reconozca la canción nueva. El
+# RMS de 15 s de arriba no ve un hueco de 2-4 s; para esto hay una segunda
+# medida, de nivel medio en ventanas de 0,5 s, con histéresis: hueco = al
+# menos PISTA_VENTANAS ventanas seguidas por debajo de PISTA_DB; se sale de él
+# (= pista nueva) cuando una ventana pasa de PISTA_SALIDA_DB. Medido el
+# 2026-11-07 con el plato nuevo: canciones -20 a -37 dB; hueco entre pistas
+# -42 a -53 (el surco suena: no es silencio digital) y aguja levantada -86;
+# la canción nueva entra a -35. NO vale silencedetect: mira cada muestra
+# suelta y los chasquidos del surco le rompen el silencio (no vio el hueco).
+PISTA_DB="${VINILO_PISTA_DB:--42}"
+PISTA_SALIDA_DB="${VINILO_PISTA_SALIDA_DB:--38}"
+PISTA_VENTANAS="${VINILO_PISTA_VENTANAS:-3}"
+PISTA="${VINILO_PISTA:-/estado/vinilo-pista}"
 # Cada cuánto se revisa si hay que cambiar de modo.
 SONDEO="${VINILO_SONDEO_SEG:-5}"
 ESPERA="${VINILO_ESPERA_SEG:-5}"
@@ -144,6 +157,15 @@ procesar_niveles() {
         case "$linea" in
             *lavfi.astats.Overall.RMS_level=*) rms="${linea##*RMS_level=}" ;;
             *Parsed_ametadata*) continue ;;   # el "frame:N pts:..." de cada medida
+            "pista nueva "*)
+                # De detectar_pistas: vuelve la música tras un hueco de <dur>
+                # s. Se publica como "<epoch> <duración>".
+                dur="${linea##* }"
+                if [ "$estado_activo" = si ]; then
+                    printf '%s %s\n' "$(date +%s)" "$dur" > "$PISTA.tmp" && mv -f "$PISTA.tmp" "$PISTA"
+                fi
+                echo "pista nueva (hueco de ${dur} s)"
+                continue ;;
             *) printf '%s\n' "$linea"; continue ;;
         esac
         case "$rms" in
@@ -166,6 +188,26 @@ procesar_niveles() {
     done
 }
 
+# Lee la salida de ffmpeg antes que procesar_niveles: se queda con las medidas
+# de 0,5 s (canal 1, "lavfi.astats.1.RMS_level") y, cuando acaba un hueco,
+# escribe "pista nueva <duración>". El resto lo deja pasar. fflush: si no, awk
+# acumula la salida y los avisos llegarían tarde.
+detectar_pistas() {
+    awk -v lim="$PISTA_DB" -v sal="$PISTA_SALIDA_DB" -v n="$PISTA_VENTANAS" '
+    /lavfi\.astats\.1\.RMS_level=/ {
+        v = $0; sub(/.*RMS_level=/, "", v)
+        if (v ~ /inf/) v = -120
+        v += 0
+        if (v < lim) bajo++
+        else if (v > sal) {
+            if (bajo >= n) { printf "pista nueva %.1f\n", bajo * 0.5; fflush() }
+            bajo = 0
+        }
+        next
+    }
+    { print; fflush() }'
+}
+
 # Filtro de análisis: asetnsamples agrupa el audio en frames de $PERIODO
 # segundos, astats saca el RMS de cada uno y ametadata lo imprime. Un latido
 # por frame, sin sondeos ni cron.
@@ -174,10 +216,14 @@ procesar_niveles() {
 # ~4 KB: con latidos de 50 bytes el estado tardaría horas en aparecer. Por eso
 # también -loglevel info (el log de los filtros es de nivel info) y -nostats.
 # Solo mide: ni codifica ni publica nada. Es el reposo.
+# Dos medidas en cadena: la de 0,5 s para los cambios de pista (imprime el
+# canal 1, para distinguirla) y la de $PERIODO s del estado (imprime Overall).
+ANALISIS="$FILTRO,asetnsamples=n=$((RATE / 2)):p=0,astats=metadata=1:reset=1,ametadata=mode=print:key=lavfi.astats.1.RMS_level,asetnsamples=n=$((PERIODO * RATE)):p=0,astats=metadata=1:reset=1,ametadata=mode=print:key=lavfi.astats.Overall.RMS_level"
+
 ffmpeg_medida() {
     ffmpeg -hide_banner -loglevel info -nostats -nostdin \
         -f alsa -ac 2 -ar "$RATE" -i "hw:$1,0" \
-        -map 0:a -af "$FILTRO,asetnsamples=n=$((PERIODO * RATE)):p=0,astats=metadata=1:reset=1,ametadata=mode=print:key=lavfi.astats.Overall.RMS_level" \
+        -map 0:a -af "$ANALISIS" \
             -f null /dev/null 2>&1
 }
 
@@ -198,7 +244,7 @@ ffmpeg_completo() {
             -ice_name "Vinilo (sin pérdida)" \
             -password "$ICECAST_SOURCE_PASSWORD" \
             "icecast://source@$ICECAST$MOUNT_FLAC" \
-        -map 0:a -af "$FILTRO,asetnsamples=n=$((PERIODO * RATE)):p=0,astats=metadata=1:reset=1,ametadata=mode=print:key=lavfi.astats.Overall.RMS_level" \
+        -map 0:a -af "$ANALISIS" \
             -f null /dev/null 2>&1
 }
 
@@ -233,9 +279,9 @@ parar_ffmpeg() {
 
 arrancar_ffmpeg() {  # $1 = medida|completo, $2 = card
     if [ "$1" = completo ]; then
-        ( ffmpeg_completo "$2" | procesar_niveles "Activa" ) &
+        ( ffmpeg_completo "$2" | detectar_pistas | procesar_niveles "Activa" ) &
     else
-        ( ffmpeg_medida "$2" | procesar_niveles "En reposo" ) &
+        ( ffmpeg_medida "$2" | detectar_pistas | procesar_niveles "En reposo" ) &
     fi
     pid=$!
     modo="$1"

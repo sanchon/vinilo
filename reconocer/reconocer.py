@@ -23,8 +23,9 @@ Con el resultado:
   - "Artista - Canción [Álbum]" como título del mount MP3 en Icecast (VLC,
     apps de radio).
 
-Cuándo pregunta a Shazam: al pasar de silencio a música y, mientras siga
-sonando, cada INTERVALO segundos. Sin emisión no hace nada y vacía el tema.
+Cuándo pregunta a Shazam: RETARDO_PISTA segundos después de cada cambio de
+pista que detecta el capturador (silencedetect, /estado/vinilo-pista) y, como
+red de seguridad (discos sin huecos), cada INTERVALO segundos. Sin emisión no hace nada y vacía el tema.
 Solo se conecta al MP3 los segundos del trozo, así que no mantiene viva la
 emisión (el capturador cuenta los oyentes para irse a reposo).
 """
@@ -53,7 +54,15 @@ ESTADO = os.environ.get("VINILO_ESTADO_JSON", "/estado/vinilo.json")
 TEMA = os.environ.get("VINILO_TEMA_JSON", "/estado/vinilo-tema.json")
 # Ficha de «lo que suena» que emite vinilo-video como imagen (ficha.py).
 FICHA = os.environ.get("VINILO_FICHA", "/fondo/actual.png")
-INTERVALO = int(os.environ.get("VINILO_RECONOCER_SEG", "45"))
+# Red de seguridad: lo normal es reconocer al empezar cada pista (abajo).
+INTERVALO = int(os.environ.get("VINILO_RECONOCER_SEG", "120"))
+# Cambios de pista que detecta el capturador (silencedetect): "<epoch> <s>".
+PISTA = os.environ.get("VINILO_PISTA", "/estado/vinilo-pista")
+# Segundos de canción nueva antes de coger el trozo (que dura CLIP).
+RETARDO_PISTA = 8
+# Una zona muy baja dentro de una canción puede dar varios "huecos" seguidos:
+# no preguntar más a menudo que esto.
+MIN_ENTRE_CONSULTAS = 20
 CLIP = int(os.environ.get("VINILO_CLIP_SEG", "12"))
 SONDEO = 3
 # Tras un fallo de red o de Shazam (p. ej. 429), no insistir enseguida.
@@ -86,6 +95,16 @@ def escribir_tema(tema):
     with open(tmp, "w") as f:
         json.dump(tema, f, ensure_ascii=False)
     os.replace(tmp, TEMA)
+
+
+def leer_pista():
+    """(epoch, duración del hueco) del último cambio de pista, o None."""
+    try:
+        with open(PISTA) as f:
+            ep, dur = f.read().split()[:2]
+        return float(ep), float(dur)
+    except (OSError, ValueError):
+        return None
 
 
 def capturar_clip():
@@ -303,6 +322,8 @@ async def main():
     estado_previo = ""
     silencio_desde = None
     proxima = 0.0          # cuándo toca preguntar
+    ultima_consulta = 0.0
+    pista_vista = leer_pista()
     fallos_seguidos = 0
     escribir_tema({})
     await pintar_ficha(None)
@@ -325,6 +346,17 @@ async def main():
             await asyncio.sleep(SONDEO)
             continue
 
+        # Pista nueva (el capturador ha visto acabar un hueco): reconocer en
+        # cuanto haya unos segundos de canción. Un hueco largo es cambio de
+        # disco (o de cara): sesión nueva.
+        pista = leer_pista()
+        if pista and pista != pista_vista:
+            pista_vista = pista
+            if pista[1] >= SILENCIO_NUEVO_DISCO and sesion.canciones:
+                log(f"Hueco de {int(pista[1])} s: posible disco nuevo, sesión nueva.")
+                sesion.reiniciar()
+            proxima = min(proxima, max(ahora + RETARDO_PISTA, ultima_consulta + MIN_ENTRE_CONSULTAS))
+
         if not sonando:
             silencio_desde = silencio_desde or ahora
         else:
@@ -338,6 +370,7 @@ async def main():
         estado_previo = est.get("estado", "")
 
         if sonando and ahora >= proxima:
+            ultima_consulta = ahora
             try:
                 clip = await asyncio.to_thread(capturar_clip)
                 tema = interpretar(await shazam.recognize(clip))

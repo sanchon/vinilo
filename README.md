@@ -285,12 +285,29 @@ Desde el 2026-11-07, `vinilo-reconocer` (`reconocer/reconocer.py`, Python +
 puede dejar de funcionar sin aviso y el resto del vinilo sigue igual) dice
 qué disco y qué canción suenan:
 
-- **Cuándo**: solo con la emisión activa y estado `Sonando`. Al pasar de
-  silencio a música y, mientras siga sonando, cada `VINILO_RECONOCER_SEG`
-  (45 s; con 90 el cambio de canción tardaba hasta ~1,5 min en verse). Cada vez lee 12 s del mount MP3 (se conecta solo esos segundos, así
-  que no impide que el capturador pase a reposo) y se los manda a Shazam. Si
-  falla la red o Shazam, espera 5 min. Si no reconoce, mantiene el tema
-  anterior.
+- **Cuándo**: solo con la emisión activa y estado `Sonando`.
+  - **Al empezar cada pista**: el capturador detecta el hueco entre pistas
+    (`detectar_pistas` en `capturar.sh`: nivel medio en ventanas de 0,5 s;
+    hueco = ≥1,5 s por debajo de −42 dB, y pista nueva cuando una ventana pasa
+    de −38) y lo publica en `/opt/dockerapps/homepage-status/vinilo-pista`
+    («<epoch> <duración>»). El reconocedor coge el trozo **8 s después**: la
+    canción sale en la guía y el panel a los ~20 s de empezar. Como mucho una
+    consulta cada 20 s (un pasaje muy bajo puede dar varios «huecos»).
+  - **Cada 2 min** (`VINILO_RECONOCER_SEG`), como red de seguridad para
+    discos sin huecos (directos, temas encadenados).
+  - Un hueco de ≥45 s (cambio de disco o de cara) reinicia la sesión del
+    disco.
+  - Medido el 2026-11-07 con el plato nuevo: canciones −20 a −37 dB; hueco
+    −42 a −53 (el surco suena: no es silencio digital); aguja levantada −86;
+    la canción nueva entra a −35. Sobre 4 min grabados detectó exactamente el
+    movimiento de aguja y el paso a la canción siguiente, y nada dentro de
+    las canciones (ni el final muy bajo de *Private Investigations*).
+    **`silencedetect` no vale**: compara cada muestra suelta y los chasquidos
+    del surco le rompen el silencio (no vio ese hueco).
+
+  Cada vez lee 12 s del mount MP3 (se conecta solo esos segundos, así que no
+  impide que el capturador pase a reposo) y se los manda a Shazam. Si falla
+  la red o Shazam, espera 5 min. Si no reconoce, mantiene el tema anterior.
 - **Salidas**:
   - `/opt/dockerapps/homepage-status/vinilo-tema.json`: canción, artista,
     álbum, año, sello y portada (la de Apple, pedida a 800×800). `{}` sin
