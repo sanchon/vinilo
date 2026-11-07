@@ -33,7 +33,7 @@ MOUNT = os.environ.get("VINILO_MOUNT", "/vinilo.mp3")
 PASSWORD = os.environ["ICECAST_SOURCE_PASSWORD"]
 ESTADO = os.environ.get("VINILO_ESTADO_JSON", "/estado/vinilo.json")
 TEMA = os.environ.get("VINILO_TEMA_JSON", "/estado/vinilo-tema.json")
-INTERVALO = int(os.environ.get("VINILO_RECONOCER_SEG", "90"))
+INTERVALO = int(os.environ.get("VINILO_RECONOCER_SEG", "45"))
 CLIP = int(os.environ.get("VINILO_CLIP_SEG", "12"))
 SONDEO = 3
 # Tras un fallo de red o de Shazam (p. ej. 429), no insistir enseguida.

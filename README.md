@@ -279,7 +279,7 @@ qué disco y qué canción suenan:
 
 - **Cuándo**: solo con la emisión activa y estado `Sonando`. Al pasar de
   silencio a música y, mientras siga sonando, cada `VINILO_RECONOCER_SEG`
-  (90 s). Cada vez lee 12 s del mount MP3 (se conecta solo esos segundos, así
+  (45 s; con 90 el cambio de canción tardaba hasta ~1,5 min en verse). Cada vez lee 12 s del mount MP3 (se conecta solo esos segundos, así
   que no impide que el capturador pase a reposo) y se los manda a Shazam. Si
   falla la red o Shazam, espera 5 min. Si no reconoce, mantiene el tema
   anterior.
