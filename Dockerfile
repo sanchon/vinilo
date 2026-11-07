@@ -11,4 +11,6 @@ COPY capturar.sh video.sh /usr/local/bin/
 COPY control.cgi httpd.conf index.html /www/
 # Logo del canal e imágenes de la guía de Jellyfin (las pide por HTTP).
 COPY img/ /www/img/
+# Lista para dar de alta la emisora en VLC o apps de radio (solo LAN).
+COPY escuchar.m3u /www/vinilo.m3u
 RUN chmod +x /usr/local/bin/capturar.sh /usr/local/bin/video.sh /www/control.cgi

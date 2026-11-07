@@ -72,6 +72,12 @@ esas, la URL directa de la LAN, que sigue abierta sin login.
 | Cualquiera con VLC | Medio → Abrir ubicación de red → la URL de la LAN |
 | Sin pérdida (VLC, navegador) | `http://servidor.lan:8000/vinilo.flac` (Ogg FLAC, solo LAN) |
 | FireTV / AndroidTV | VLC for Android → *Nueva transmisión* → la URL de la LAN |
+| Dar de alta la emisora (VLC, apps de radio) | `http://servidor.lan:8010/vinilo.m3u`: MP3 y FLAC con nombre y logo (`escuchar.m3u`, servida por el panel; solo LAN) |
+
+Lo que suena viaja **dentro del MP3** (metadatos ICY): `StreamTitle='Artista -
+Canción [Álbum]'`, que es lo que enseñan VLC y las apps de radio (ver
+«Reconocimiento»). La m3u es fija, no lleva la canción. El **FLAC no lleva
+título**: en Ogg habría que inyectarlo en el propio flujo desde el capturador.
 
 ## Calidad del audio
 
@@ -288,7 +294,7 @@ qué disco y qué canción suenan:
     álbum, año, sello y portada (la de Apple, pedida a 800×800). `{}` sin
     emisión.
   - **Título del mount MP3** en Icecast (`/admin/metadata`, con la contraseña
-    de fuente): «Artista - Canción» en VLC y apps de radio. El FLAC (Ogg) y el
+    de fuente): «Artista - Canción [Álbum]» en VLC y apps de radio. El FLAC (Ogg) y el
     TS no lo llevan.
   - **Guía de Jellyfin**: `video.sh` usa el álbum como programa («♪ Money for
     Nothing», artista · año, con la portada como imagen) y la

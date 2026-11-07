@@ -18,8 +18,8 @@ Art Archive (la del disco, no la de la reedición digital).
 Con el resultado:
   - /estado/vinilo-tema.json (canción, artista, álbum, año, portada), que leen
     el panel y vinilo-video (guía de Jellyfin);
-  - "Artista - Canción" como título del mount MP3 en Icecast (VLC, apps de
-    radio).
+  - "Artista - Canción [Álbum]" como título del mount MP3 en Icecast (VLC,
+    apps de radio).
 
 Cuándo pregunta a Shazam: al pasar de silencio a música y, mientras siga
 sonando, cada INTERVALO segundos. Sin emisión no hace nada y vacía el tema.
@@ -348,7 +348,11 @@ async def main():
                     tema["actualizado"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
                     actual = tema
                     escribir_tema(tema)
-                    poner_titulo_icecast(f"{tema['artista']} - {tema['cancion']}")
+                    # Un solo texto libre (StreamTitle): el álbum va entre corchetes.
+                    titulo = f"{tema['artista']} - {tema['cancion']}"
+                    if tema.get("album"):
+                        titulo += f" [{tema['album']}]"
+                    poner_titulo_icecast(titulo)
                     log(f"Suena: {tema['artista']} - {tema['cancion']} ({tema['album']}, {tema['ano']})")
 
         await asyncio.sleep(SONDEO)
