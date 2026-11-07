@@ -290,17 +290,40 @@ qué disco y qué canción suenan:
   - **Título del mount MP3** en Icecast (`/admin/metadata`, con la contraseña
     de fuente): «Artista - Canción» en VLC y apps de radio. El FLAC (Ogg) y el
     TS no lo llevan.
-  - **Guía de Jellyfin**: `video.sh` usa el álbum como programa («♪ Brothers
-    In Arms», artista · año · sello, con la portada como imagen) y la
+  - **Guía de Jellyfin**: `video.sh` usa el álbum como programa («♪ Money for
+    Nothing», artista · año, con la portada como imagen) y la
     refresca **al cambiar de disco**, no de canción.
   - **Panel**: portada, canción, artista y álbum.
-- El álbum se limpia de coletillas de reedición digital («(Remastered)»,
-  «(40th Anniversary)», «(Deluxe Edition)»…): en el plato suena el disco.
+- **Qué disco es: MusicBrainz, no Shazam.** Shazam acierta la canción, pero
+  el álbum que da es uno cualquiera de los que la contienen («Tunnel of Love»
+  salió como el recopilatorio *Private Investigations* de 2005 cuando sonaba
+  *Money for Nothing*). Para cada canción nueva se buscan en MusicBrainz las
+  **ediciones** (releases) oficiales que la contienen y se cruzan con las de
+  la sesión: el disco es una edición con *todas* las canciones. Entre las que
+  quedan: editada en vinilo > álbum de estudio > recopilatorio > directo >
+  single > la más antigua. Detalles que salieron al probarlo:
+  - Se cruza por **edición**, no por disco: la edición de 2025 de *Brothers in
+    Arms* lleva *Private Investigations* en directo como extra y, cruzando
+    por disco, heredaba el vinilo de 1985 y ganaba.
+  - Con sesión empezada, la canción se busca **solo dentro de los discos
+    candidatos** (`rgid:(…)`): sin acotar, *Sultans of Swing* tiene cientos
+    de grabaciones y la del recopilatorio quedaba fuera de la primera página.
+    Si ahí no aparece, búsqueda general paginada (hasta 400) y disco nuevo.
+  - **Sesión** = mismo disco. Se reinicia sin emisión o tras ≥45 s sin música
+    (cambiar de disco o darle la vuelta). Sin pausa entre discos, una canción
+    de otro disco puede casar con una caja recopilatoria que tenga las dos.
+  - Una petición a MusicBrainz por canción nueva, espaciadas ≥1,5 s (con
+    peticiones seguidas devuelve 503) y con reintentos. Si no responde, queda
+    el álbum de Shazam, limpio de coletillas de reedición («(Remastered)»,
+    «(40th Anniversary)»…).
+  - Probado con Dire Straits: cada canción suelta da su álbum original (*Love
+    Over Gold*, *Brothers in Arms*, *Making Movies*); tres o más del
+    recopilatorio dan *Money for Nothing* (1988), que era el que sonaba.
+- **Portada**: la de Cover Art Archive del disco elegido (`front-500`, la del
+  disco y no la de la reedición digital); si no hay, la de Shazam.
 - Versiones fijadas en `reconocer/Dockerfile` (`shazamio==0.9.0`,
   `shazamio_core==2.0.0`). Va aparte de `vinilo-local` porque
   `shazamio_core` es Rust sin ruedas para alpine (musl).
-- Probado: «Love Over Gold» y «Brothers In Arms» de Dire Straits, a la
-  primera, con 12 s de MP3.
 
 ## El panel de control
 
