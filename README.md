@@ -7,10 +7,16 @@ VLC o apps de radio, sin instalar nada.
 ## Piezas
 
 ```
-tocadiscos ──▶ USB (PCM2900C) ──▶ [vinilo] ffmpeg ──▶ [icecast] :8000/vinilo.mp3 ──┐
- (conversor propio)   (ALSA hw:N,0)                                               │
-        [vinilo-video] ficha con portada + audio copiado ◀─────────────────────────────┘
-                    └──▶ [icecast] :8000/vinilo.ts ──▶ canal de Jellyfin
+tocadiscos ──▶ USB (PCM2900C) ──▶ [vinilo] ffmpeg ──▶ [icecast] :8000/vinilo.mp3 (y .flac)
+                                     │ nivel, cambios de pista          │
+                                     ▼                                  ▼
+                       vinilo.json, vinilo-pista ──▶ [vinilo-reconocer] trozos de 12 s
+                                                       │ Shazam + MusicBrainz
+                                                       ▼
+                         vinilo-tema.json, ficha (actual.png), título del MP3
+                                                       │
+        [vinilo-video] ficha + audio copiado ◀─────────┘ (y la guía de Jellyfin)
+                    └──▶ [icecast] :8000/vinilo.ts ──▶ canal de Jellyfin / VLC
 ```
 
 - **`vinilo`** — `capturar.sh`: resuelve la tarjeta ALSA por su **nombre en
@@ -26,14 +32,19 @@ tocadiscos ──▶ USB (PCM2900C) ──▶ [vinilo] ffmpeg ──▶ [icecast
   para enlazarlo desde Homepage. Solo crea o borra un fichero-bandera; **no
   tiene el socket de Docker** a propósito (dárselo a una página web es dar
   root del host).
-- **`vinilo-reconocer`** — identifica lo que suena con Shazam (ver
-  «Reconocimiento»). Imagen propia, `vinilo-reconocer-local`.
+- **`vinilo-video`** — `video.sh`: el canal de Jellyfin (y de VLC), con la
+  ficha de lo que suena y la guía (ver «Canal en Jellyfin»).
+- **`vinilo-reconocer`** — identifica lo que suena con Shazam y deduce el
+  disco con MusicBrainz (ver «Reconocimiento»). Imagen propia,
+  `vinilo-reconocer-local`.
+- **`icecast`** — imagen `libretime/icecast`. Contraseñas por variables de
+  entorno (`.env`), sin fichero de config.
 
 ### Los tres modos del capturador
 
 Apagar el plato puede no quitar la entrada (con la integrada nunca la
-quitaba): la tarjeta sigue ahí, capturando silencio. Codificar para nadie costaba ~19% de un core las
-24 horas, de ahí los modos:
+quitaba): la tarjeta sigue ahí, capturando silencio. Codificar para nadie
+costaba ~19% de un core las 24 horas, de ahí los modos:
 
 | Modo | Qué hace | CPU (medido) |
 |---|---|---|
@@ -48,9 +59,8 @@ criterio que `vinilo-video`, que va de ~9% a 0%.
 
 **La contrapartida**: con el plato parado no hay mounts. Si abres VLC o el
 canal de Jellyfin antes de bajar la aguja, no hay nada que oír; vuelve solo
-en un par de segundos al detectar señal.
-- **`icecast`** — imagen `libretime/icecast`. Contraseñas por variables de
-  entorno (`.env`), sin fichero de config.
+al detectar señal (hasta 15 s, lo que tarda la medida de reposo, más unos
+segundos en emitir; el canal de vídeo, ~20–25 s desde que quitas la pausa).
 
 **Publicado en Internet tras Authelia** (`one_factor`, grupo `admins`):
 
@@ -114,8 +124,8 @@ de −6 dBFS, pero en 16 bit eso no cuesta ruido apreciable y el conversor no
 tiene ganancia que subir: se deja así. Los umbrales (−50/−70 dB) siguen
 valiendo.
 
-Lo de abajo es del **plato anterior**. Hasta el **2026-09-25** se capturaba por el conversor **C-Media** del propio
-tocadiscos (USB). Se cambió a la **salida de línea del plato → jack frontal**
+Lo de abajo es del **plato anterior**. Hasta el **2026-09-25** se capturaba
+por el conversor **C-Media** del propio tocadiscos (USB). Se cambió a la **salida de línea del plato → jack frontal**
 tras medir las dos entradas con el mismo disco:
 
 | | C-Media (USB) | Integrada (ALC233) |
@@ -150,8 +160,13 @@ La entrada **Vinilo** del grupo *Aplicaciones* (definida en
   "¿está sonando algo ahora mismo?".
 
 ```json
-{"estado":"Sonando","nivel":"-22.3 dB","actualizado":"2026-09-05T19:58:01+02:00"}
+{"estado":"Sonando","nivel":"-22.3 dB","emision":"Activa","actualizado":"2026-11-08T00:44:31+01:00"}
 ```
+
+`emision`: `Activa` (emitiendo), `En reposo` (solo midiendo), `Parada`.
+En la misma carpeta escriben también `vinilo-pista` (el capturador: último
+cambio de pista) y `vinilo-tema.json` (el reconocedor: lo que suena); ver
+«Reconocimiento».
 
 El JSON va a `/opt/dockerapps/homepage-status/`, que ya sirve el contenedor
 `homepage-status`. Los estados combinan las dos señales — si el aparato está
@@ -169,14 +184,14 @@ No hay sondeo ni tarea programada: el latido lo genera el mismo ffmpeg que
 emite (`asetnsamples` + `astats` + `ametadata`), una medida por cada bloque de
 15 segundos de audio.
 
-**Calibración del umbral** (`VINILO_UMBRAL_DB`, medido el 2026-09-05 con este
-tocadiscos y este preamp):
+**Calibración del umbral** (`VINILO_UMBRAL_DB`):
 
-| Situación | RMS |
-|---|---|
-| Disco sonando | −21 a −38 dB |
-| Plato parado (suelo de ruido) | −85 dB |
-| **Umbral elegido** | **−50 dB** |
+| Situación | Plato anterior (2026-09-05) | Plato nuevo, USB (2026-11-07) |
+|---|---|---|
+| Disco sonando | −21 a −38 dB | −20 a −37 dB |
+| Hueco entre pistas (ruido de surco) | — | −42 a −53 dB |
+| Plato parado / aguja levantada | −85 dB | −86 a −88 dB |
+| **Umbral elegido** | **−50 dB** | sigue valiendo |
 
 ## Canal en Jellyfin
 
@@ -249,13 +264,15 @@ ningún canal, aunque esté en la pestaña Canales). Por eso hay dos piezas más
   `cache/xmltv/<id>.xml`** (si no, Jellyfin la reutiliza y no relee la guía:
   pasó al probarlo) y lanza **Refresh Guide** por API (~3 s; solo hay este
   canal) con su propia clave, `VINILO_JELLYFIN_KEY` (fila `vinilo` de
-  `ApiKeys`). Va ligado al arranque y parada del canal, no al nivel, así que
-  no oscila en los silencios entre canciones. El bloque del estado dura hasta pasado mañana y
-  detrás van bloques diarios genéricos («Vinilo en directo») durante 3 años:
+  `ApiKeys`). Va ligado al arranque y parada del canal (y a cada canción
+  reconocida), no al nivel, así que no oscila en los silencios entre
+  canciones. El bloque del estado dura hasta pasado mañana y detrás van
+  bloques diarios genéricos («Vinilo en directo») durante 3 años:
   si un refresco falla (reintenta cada 60 s), el estado viejo caduca solo y
   el canal nunca se queda sin guía.
 - **Logo e imágenes** (`img/`: `logo.png`, `sonando.png`, `parado.png`,
-  sacadas del clip): van dentro de la imagen y las sirve `vinilo-control` en
+  sacadas del clip de Mixkit que hubo de vídeo; `sonando.png` es también la
+  ficha por defecto del reconocedor): van dentro de la imagen y las sirve `vinilo-control` en
   `http://vinilo-control:8010/img/`, que Jellyfin alcanza por la red de
   Docker. El logo del canal lo dan `tvg-logo` en la m3u y `<icon>` en la guía.
 
@@ -291,7 +308,9 @@ qué disco y qué canción suenan:
     hueco = ≥1,5 s por debajo de −42 dB, y pista nueva cuando una ventana pasa
     de −38) y lo publica en `/opt/dockerapps/homepage-status/vinilo-pista`
     («<epoch> <duración>»). El reconocedor coge el trozo **8 s después**: la
-    canción sale en la guía y el panel a los ~20 s de empezar. Como mucho una
+    canción sale en la guía, el panel y la ficha a los **~30 s** de empezar
+    (medido: 32 s; 8 de espera + 12 de trozo + Shazam, MusicBrainz y la
+    portada). Como mucho una
     consulta cada 20 s (un pasaje muy bajo puede dar varios «huecos»).
   - **Cada 2 min** (`VINILO_RECONOCER_SEG`), como red de seguridad para
     discos sin huecos (directos, temas encadenados).
@@ -309,12 +328,14 @@ qué disco y qué canción suenan:
   impide que el capturador pase a reposo) y se los manda a Shazam. Si falla
   la red o Shazam, espera 5 min. Si no reconoce, mantiene el tema anterior.
 - **Salidas**:
-  - `/opt/dockerapps/homepage-status/vinilo-tema.json`: canción, artista,
-    álbum, año, sello y portada (la de Apple, pedida a 800×800). `{}` sin
-    emisión.
+  - `/opt/dockerapps/homepage-status/vinilo-tema.json`: `cancion`,
+    `artista`, `album`, `ano`, `portada`, `musicbrainz` (id del disco),
+    `shazam` (enlace) y `actualizado`. Disco, año y portada salen de
+    MusicBrainz / Cover Art Archive; si MusicBrainz no responde, de Shazam
+    (con `sello` y la portada de Apple a 800×800). `{}` sin emisión.
   - **Título del mount MP3** en Icecast (`/admin/metadata`, con la contraseña
-    de fuente): «Artista - Canción [Álbum]» en VLC y apps de radio. El FLAC (Ogg) y el
-    TS no lo llevan.
+    de fuente): «Artista - Canción [Álbum]» en VLC y apps de radio. El FLAC
+    (Ogg) y el TS no lo llevan (el TS enseña la ficha).
   - **Guía de Jellyfin**: el programa es **la canción y el artista** («♪
     Tunnel of Love — Dire Straits»), con el disco y el año en la descripción
     y la portada como imagen. Se refresca con **cada canción** (~3 s de
@@ -354,8 +375,10 @@ qué disco y qué canción suenan:
 - **Portada**: la de Cover Art Archive del disco elegido (`front-500`, la del
   disco y no la de la reedición digital); si no hay, la de Shazam.
 - Versiones fijadas en `reconocer/Dockerfile` (`shazamio==0.9.0`,
-  `shazamio_core==2.0.0`). Va aparte de `vinilo-local` porque
-  `shazamio_core` es Rust sin ruedas para alpine (musl).
+  `shazamio_core==2.0.0`, `pillow==13.0.0`, más `fonts-dejavu-core` para la
+  ficha). Va aparte de `vinilo-local` porque `shazamio_core` es Rust sin
+  ruedas para alpine (musl). Se construye con contexto `./vinilo` (para meter
+  `img/sonando.png`).
 
 ## El panel de control
 
@@ -364,8 +387,10 @@ qué disco y qué canción suenan:
 | Desde Homepage o fuera de casa | `https://tocadiscos.example.org/control` (tras Authelia) |
 | En la LAN, sin login | `http://servidor.lan:8010/` |
 
-Muestra estado, nivel y modo de emisión, con un botón que alterna entre parar
-y arrancar y un enlace **Escuchar**. Por dentro solo maneja dos ficheros en
+Muestra estado, nivel y modo de emisión, lo que suena (portada, canción,
+artista y disco, de `vinilo-tema.json`), un botón que alterna entre parar y
+arrancar y un enlace **Escuchar**. También sirve `/vinilo.m3u` (ver «Cómo
+escuchar») y las imágenes de `img/`. Por dentro solo maneja dos ficheros en
 `/opt/dockerapps/vinilo/control/`:
 
 | Fichero | Quién lo crea | Qué hace |
@@ -403,6 +428,10 @@ docker logs -n 30 vinilo                                   # ¿encuentra la tarj
 cat /opt/dockerapps/homepage-status/vinilo.json            # estado que ve Homepage
 curl -s http://servidor.lan:8000/status-json.xsl | jq .       # ¿hay fuente conectada?
 ls -l /dev/snd/by-id/ /dev/snd/by-path/                   # ¿sigue enchufado?
+docker logs vinilo 2>&1 | grep 'pista nueva' | tail       # ¿detecta los cambios de pista?
+docker logs -n 20 vinilo-reconocer                         # qué reconoce y qué disco deduce
+cat /opt/dockerapps/homepage-status/vinilo-tema.json       # lo que suena ahora
+docker logs vinilo-video 2>&1 | grep 'Guía'                # refrescos de la guía de Jellyfin
 ```
 
 **Si cambias la entrada** (otra tarjeta, o vuelta al jack frontal,
