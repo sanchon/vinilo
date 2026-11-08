@@ -490,7 +490,9 @@ qué disco y qué canción suenan:
     corrige a los ~20 s.
   - **Solo si la que sonaba estaba acabando**: el hueco tiene que empezar
     entre 30 s antes y 20 s después de su final según la lista de canciones
-    y la posición de Shazam. Un pasaje bajo a media canción que el
+    y la posición de Shazam. Hay ediciones en MusicBrainz sin duraciones: se
+    prefiere una que las tenga y, si no, la duración de LRCLIB (sin ninguna,
+    «No anticipo: no sé cuánto dura…»; pasó con *Your Song*). Un pasaje bajo a media canción que el
     capturador tome por hueco no la hace avanzar.
   - **Al dar la vuelta** (pedido de Hugo): tras la última de la cara A
     anticipa B1. El hueco de ≥45 s reinicia la sesión como siempre, pero la

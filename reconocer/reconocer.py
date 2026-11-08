@@ -393,7 +393,9 @@ class Sesion:
         cuenta = {}
         for v in votos:
             cuenta.setdefault(clave(v[1]["titulo"]), []).append(v)
-        _, sig, act = max(cuenta.values(), key=len)[0]
+        gana = max(cuenta.values(), key=len)
+        # Hay ediciones en MusicBrainz sin duraciones: mejor una que las tenga.
+        _, sig, act = max(gana, key=lambda v: bool(v[2]["dur"]))
         return {"titulo": sig["titulo"], "artista": sig["artista"], "dur": sig["dur"],
                 "dur_actual": act["dur"], "vuelta": sig["lado"] != act["lado"]}
 
@@ -547,6 +549,7 @@ def cuando_anticipar(prediccion, sincro, actual, pista):
         return None
     dur = prediccion["dur_actual"]
     if not dur:
+        log("No anticipo: no sé cuánto dura la canción que sonaba.")
         return None
     epoch, hueco = pista
     mono, wall = time.monotonic(), time.time()
@@ -588,6 +591,10 @@ async def main():
             return
         p["de"] = clave_de(actual)
         p["artista"] = p["artista"] or actual["artista"]
+        if not p["dur_actual"] and pantalla.letra:
+            # Sin duración en MusicBrainz: la de LRCLIB (pasó con «Your
+            # Song» de Elton John y no se anticipó nada).
+            p["dur_actual"] = pantalla.letra["duracion"]
         prediccion = p
         log(f"Siguiente prevista: {p['artista']} - {p['titulo']}" + (" (otra cara)" if p["vuelta"] else "") + ".")
         try:
