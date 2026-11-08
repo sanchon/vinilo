@@ -456,10 +456,47 @@ qué disco y qué canción suenan:
     **confirmada**: casa con el disco de la sesión (≥2 canciones) o Shazam
     la da dos veces seguidas (la segunda consulta se adelanta a 20 s). Sin
     confirmar, la ficha normal.
-  - **Se quita**: con un cambio de pista (vuelve si Shazam da otra vez la
+  - **Letra sin sincronizar** (si LRCLIB solo tiene `plainLyrics`; la
+    sincronizada siempre manda): se reparten las líneas entre el 8 % y el
+    92 % de la canción (intro y final suelen ser instrumentales) y se
+    enseña **por páginas** de ~9 líneas, sin resaltar ninguna, con «letra
+    sin sincronizar» abajo. Pasa de página cuando la estimación llega a la
+    penúltima (las 2 últimas se repiten arriba en la siguiente). Decisión de
+    Hugo: mejor una estimación con 9 líneas a la vista que nada.
+  - **Se quita**: con un cambio de pista sin anticipación (vuelve si Shazam da otra vez la
     misma canción: pasaje bajo tomado por hueco), 20 s después del final de
-    la letra, sin emisión, o si no hay letra sincronizada / es instrumental
+    la letra, sin emisión, o si LRCLIB no tiene letra / es instrumental
     / LRCLIB no responde (ficha normal; el resto sigue).
+- **Anticipar la canción siguiente** (desde 2026-11-08): **siempre** que
+  se sepa el disco, ya con una canción reconocida, al cambiar de pista pasa **ya** a la siguiente (ficha, guía,
+  título del MP3 y letra desde el primer segundo, contada desde la hora del
+  cambio de pista en `vinilo-pista`) en vez de esperar ~30 s a Shazam, que
+  la confirma a los ~20 s (y entonces no hace falta su segunda consulta);
+  si no coincide, manda Shazam. En el log: «Siguiente prevista», «Anticipo»,
+  «Shazam confirma la anticipada» o «Anticipación fallida».
+  - **Qué viene detrás**: lista de canciones de las ediciones candidatas
+    del disco elegido (MusicBrainz `release?release-group=…&inc=recordings`,
+    una petición por disco, en caché). Valen las ediciones que tienen las canciones de la
+    sesión **en el orden en que han sonado**; se vota la siguiente entre
+    ellas (solo las de vinilo, si las hay: dan la cara, A/B). Se prevé tras
+    cada canción y su letra queda en caché.
+  - **Ya con una canción**, aunque el disco sea una deducción (podría ser un
+    recopilatorio): decisión de Hugo, «no perdemos nada»; si falla, Shazam
+    corrige a los ~20 s.
+  - **Solo si la que sonaba estaba acabando**: el hueco tiene que empezar
+    entre 30 s antes y 20 s después de su final según la lista de canciones
+    y la posición de Shazam. Un pasaje bajo a media canción que el
+    capturador tome por hueco no la hace avanzar.
+  - **Al dar la vuelta** (pedido de Hugo): tras la última de la cara A
+    anticipa B1. El hueco de ≥45 s reinicia la sesión como siempre, pero la
+    guarda; si Shazam confirma B1, se recupera (mismo disco, sigue
+    anticipando). Si se pone otro disco, sale B1 hasta que Shazam lo
+    corrige (~20 s).
+  - Probado contra MusicBrainz con *El grito del tiempo* (2026-11-08): A3,
+    A4 → A5; A5, A6 → B1 con cambio de cara; con una sola canción también
+    acierta (*Tu sonrisa* → *Señales en el cielo*, A6 → B1); fuera de
+    orden, nada. Las pruebas detectan que falte la guarda de final de
+    canción o la preferencia por el vinilo.
 - **Portada**: la de Cover Art Archive del disco elegido (`front-500`, la del
   disco y no la de la reedición digital); si no hay, la de Shazam.
 - Versiones fijadas en `reconocer/Dockerfile` (`shazamio==0.9.0`,

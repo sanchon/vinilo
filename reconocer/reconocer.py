@@ -22,13 +22,19 @@ Con el resultado:
     disco en una imagen 1280x720;
   - "Artista - Canción [Álbum]" como título del mount MP3 en Icecast (VLC,
     apps de radio);
-  - la letra sincronizada en la ficha (letra.py, de LRCLIB), con la línea
-    que suena resaltada. Shazam da en qué segundo de la canción va el trozo
+  - la letra en la ficha (letra.py, de LRCLIB), con la línea que suena
+    resaltada; si solo hay letra sin sincronizar, por páginas. Shazam da en qué segundo de la canción va el trozo
     (offset) y con eso se sigue la canción, reajustando en cada consulta.
     Contra los falsos positivos de Shazam (una canción de otro artista en
     mitad de un disco), la letra solo sale cuando la canción está
     confirmada: casa con el disco de la sesión o Shazam la da dos veces
     seguidas (la segunda consulta se adelanta a CONFIRMAR s).
+  - Anticipación: siempre que se sepa el disco (ya con una canción), al
+    cambiar de pista se pasa ya a la canción siguiente del disco
+    (lista de canciones de MusicBrainz), con su letra desde el primer
+    segundo, también al dar la vuelta (A6 -> B1). Solo si la canción que
+    sonaba estaba acabando (un pasaje bajo a media canción no cuenta). Shazam
+    la confirma a los ~20 s; si no coincide, manda Shazam.
 
 Cuándo pregunta a Shazam: RETARDO_PISTA segundos después de cada cambio de
 pista que detecta el capturador (silencedetect, /estado/vinilo-pista) y, como
@@ -89,6 +95,13 @@ CONFIRMAR = MIN_ENTRE_CONSULTAS
 # Margen tras el final de la letra (s) antes de quitarla: si la canción ya
 # acabó y no ha llegado el cambio de pista, mejor la ficha sin letra.
 FIN_LETRA = 20
+# Letra sin sincronizar: líneas que avanza cada página (la ficha enseña ~10:
+# las dos últimas se repiten arriba en la siguiente).
+PASO_PAGINA = 7
+# Anticipar la siguiente solo si el hueco empezó entre ANTES_FIN s antes y
+# DESPUES_FIN s después del final previsto de la que sonaba.
+ANTES_FIN, DESPUES_FIN = 30, 20
+MB_RELEASES = "https://musicbrainz.org/ws/2/release"
 
 logging.getLogger("asyncio").setLevel(logging.CRITICAL)  # ruido de aiohttp
 
@@ -201,8 +214,11 @@ _ultima_mb = 0.0
 def _mb(query, offset=0):
     """Una búsqueda de grabaciones en MusicBrainz, respetando su límite (1/s;
     con peticiones seguidas devolvía 503) y reintentando si aun así lo da."""
+    return _mb_get(MB + "?" + urllib.parse.urlencode({"query": query, "limit": 100, "offset": offset, "fmt": "json"}))
+
+
+def _mb_get(url):
     global _ultima_mb
-    url = MB + "?" + urllib.parse.urlencode({"query": query, "limit": 100, "offset": offset, "fmt": "json"})
     for intento in range(4):
         espera = _ultima_mb + 1.5 - time.monotonic()
         if espera > 0:
@@ -258,6 +274,38 @@ def discos_con(artista, titulo, grupos=None):
     return ediciones
 
 
+def clave(titulo):
+    """Para comparar títulos de Shazam y de MusicBrainz ("Una Calle de Paris"
+    / "Una calle de París", "X (Remastered)")."""
+    return lrc.normalizar(titulo_para_buscar(titulo or ""))
+
+
+_listas = {}   # rgid -> {id de edición: [pistas]}
+
+
+def listas_de(rgid):
+    """Lista de canciones de cada edición de un disco: {release: [{titulo,
+    artista, dur, lado}]}, en orden. lado = (disco, letra de la cara: "A"
+    de "A1"), para saber cuándo hay que dar la vuelta."""
+    if rgid not in _listas:
+        datos = _mb_get(MB_RELEASES + "?" + urllib.parse.urlencode(
+            {"release-group": rgid, "inc": "recordings artist-credits media", "limit": 100, "fmt": "json"}))
+        res = {}
+        for rel in datos.get("releases", []):
+            pistas = []
+            for m in rel.get("media", []):
+                for t in m.get("tracks", []):
+                    art = "".join(c.get("name", "") + c.get("joinphrase", "") for c in t.get("artist-credit", []))
+                    pistas.append({"titulo": t.get("title", ""), "artista": art,
+                                   "dur": (t.get("length") or 0) / 1000,
+                                   "lado": (m.get("position"), re.sub(r"\d.*", "", t.get("number") or ""))})
+            res[rel["id"]] = pistas
+        _listas[rgid] = res
+        if len(_listas) > 50:
+            _listas.pop(next(iter(_listas)))
+    return _listas[rgid]
+
+
 def rango(e):
     if e["tipo"] == "Album" and not e["sec"]:
         return 0                      # álbum de estudio
@@ -288,11 +336,59 @@ class Sesion:
     def __init__(self):
         self.reiniciar()
 
-    def reiniciar(self):
+    def reiniciar(self, guardar=False):
+        """guardar: hueco largo (dar la vuelta o cambiar de disco). Se guarda
+        la sesión por si la siguiente canción es la cara B del mismo disco."""
+        if guardar and self.__dict__.get("canciones"):
+            self.anterior = (self.candidatos, self.canciones, self.disco)
+        elif not guardar:
+            self.anterior = None
         self.candidatos = None
         self.canciones = []
         self.disco = None          # (id del grupo, datos, portada)
         self.cuadra = False        # la última canción casó con el disco de la sesión
+
+    def restaurar(self):
+        """La canción tras el hueco era la anticipada: mismo disco."""
+        if self.anterior:
+            self.candidatos, self.canciones, self.disco = self.anterior
+            self.anterior = None
+
+    def siguiente(self):
+        """La canción que viene detrás de la última, según las ediciones del
+        disco elegido en las que las canciones de la sesión van en ese orden;
+        se vota entre ellas (las de vinilo, si hay). Se intenta siempre, ya
+        con una canción (Hugo: si falla, Shazam corrige y no se pierde
+        nada). Dict con titulo, artista, dur (s), dur_actual (de la que
+        suena) y vuelta (cambia de cara), o None."""
+        if not (self.canciones and self.candidatos and self.disco):
+            return None
+        rgid = self.disco[0]
+        listas = listas_de(rgid)
+        oidas = [clave(c) for c in self.canciones]
+        votos = []                       # (vinilo, siguiente, actual)
+        for rel, datos in self.candidatos.items():
+            pistas = listas.get(rel) if datos["grupo"] == rgid else None
+            if not pistas:
+                continue
+            claves = [clave(p["titulo"]) for p in pistas]
+            i = -1
+            for k in oidas:
+                i = next((j for j in range(i + 1, len(claves)) if claves[j] == k), None)
+                if i is None:
+                    break
+            if i is not None and i + 1 < len(pistas):
+                votos.append((datos["vinilo"], pistas[i + 1], pistas[i]))
+        if any(v[0] for v in votos):
+            votos = [v for v in votos if v[0]]
+        if not votos:
+            return None
+        cuenta = {}
+        for v in votos:
+            cuenta.setdefault(clave(v[1]["titulo"]), []).append(v)
+        _, sig, act = max(cuenta.values(), key=len)[0]
+        return {"titulo": sig["titulo"], "artista": sig["artista"], "dur": sig["dur"],
+                "dur_actual": act["dur"], "vuelta": sig["lado"] != act["lado"]}
 
     def anadir(self, artista, titulo):
         """Mete una canción nueva y devuelve el disco elegido (o None)."""
@@ -350,7 +446,12 @@ class Pantalla:
         lineas = self.letra["lineas"]
         if pos > max(lineas[-1][0], self.letra["duracion"]) + FIN_LETRA:
             return None
-        return lrc.indice(lineas, pos)
+        i = lrc.indice(lineas, pos)
+        if not self.letra["sincronizada"]:
+            # Por páginas: la línea estimada no es fiable, así que se pasa
+            # de página cuando la estimación llega a su penúltima línea.
+            i = max(i, 0) // PASO_PAGINA * PASO_PAGINA
+        return i
 
 
 pantalla = Pantalla()
@@ -369,8 +470,9 @@ async def pintar_ficha(tema=..., forzar=True):
             return
         pantalla.idx = idx
         lineas = pantalla.letra["lineas"] if idx is not None else None
+        sincronizada = bool(pantalla.letra and pantalla.letra["sincronizada"])
         try:
-            await asyncio.to_thread(ficha.pintar, pantalla.tema, FICHA, lineas, idx)
+            await asyncio.to_thread(ficha.pintar, pantalla.tema, FICHA, lineas, idx, sincronizada)
         except Exception as e:  # una ficha rota no debe tumbar el reconocedor
             log(f"AVISO: no pude pintar la ficha ({type(e).__name__}: {e}).")
 
@@ -391,10 +493,11 @@ def buscar_letra(tema, album_shazam):
         log(f"AVISO: LRCLIB no responde ({type(e).__name__}: {e}).")
         return None
     if letra:
-        log(f"Letra: {len(letra['lineas'])} líneas sincronizadas (LRCLIB, «{letra['album']}», "
+        tipo = "sincronizadas" if letra["sincronizada"] else "SIN sincronizar, por páginas"
+        log(f"Letra: {len(letra['lineas'])} líneas {tipo} (LRCLIB, «{letra['album']}», "
             f"{int(letra['duracion'])} s).")
     else:
-        log("Letra: no hay letra sincronizada.")
+        log("Letra: LRCLIB no la tiene.")
     return letra
 
 
@@ -408,6 +511,45 @@ def poner_titulo_icecast(texto):
         log(f"AVISO: no pude poner el título en Icecast: {e}")
 
 
+def clave_de(tema):
+    return (clave(tema.get("cancion")), lrc.normalizar(tema.get("artista")))
+
+
+def mismo_tema(a, b):
+    """Misma canción aunque Shazam y MusicBrainz la escriban distinto."""
+    if not (a and b) or clave(a.get("cancion")) != clave(b.get("cancion")):
+        return False
+    x, y = lrc.normalizar(a.get("artista")), lrc.normalizar(b.get("artista"))
+    return bool(x and y) and (x in y or y in x)
+
+
+def publicar(tema):
+    escribir_tema(tema)
+    # Un solo texto libre (StreamTitle): el álbum va entre corchetes.
+    titulo = f"{tema['artista']} - {tema['cancion']}"
+    if tema.get("album"):
+        titulo += f" [{tema['album']}]"
+    poner_titulo_icecast(titulo)
+
+
+def cuando_anticipar(prediccion, sincro, actual, pista):
+    """Instante (monotónico) en que empezó la canción nueva si toca
+    anticipar la prevista, o None. Toca si el hueco empezó cuando la que
+    sonaba estaba acabando: un pasaje bajo a media canción no es fin."""
+    if not (prediccion and sincro and actual) or prediccion["de"] != clave_de(actual):
+        return None
+    dur = prediccion["dur_actual"]
+    if not dur:
+        return None
+    epoch, hueco = pista
+    mono, wall = time.monotonic(), time.time()
+    pos = sincro.posicion(mono - (wall - (epoch - hueco))) - sincro.desfase
+    if not dur - ANTES_FIN <= pos <= dur + DESPUES_FIN:
+        log(f"No anticipo: el hueco empezó en el segundo {pos:.0f} de {dur:.0f} de la canción.")
+        return None
+    return mono - (wall - epoch)
+
+
 async def main():
     shazam = Shazam()
     sesion = Sesion()
@@ -418,10 +560,34 @@ async def main():
     ultima_consulta = 0.0
     pista_vista = leer_pista()
     fallos_seguidos = 0
+    sincro = None          # posición en la canción que suena (Shazam o anticipada)
+    prediccion = None      # la que viene detrás de `actual`
+    anticipada = None      # {"restaurar": bool} hasta que Shazam la confirma
     escribir_tema({})
     await pintar_ficha(None)
     asyncio.create_task(animar())
     log(f"Reconocedor en marcha: {MOUNT}, cada {INTERVALO} s mientras suene.")
+
+    async def preparar():
+        """Prevé la siguiente canción y deja su letra en la caché."""
+        nonlocal prediccion
+        prediccion = None
+        try:
+            p = await asyncio.to_thread(sesion.siguiente)
+        except Exception as e:  # MusicBrainz caído: sin anticipación
+            log(f"AVISO: no pude prever la siguiente ({type(e).__name__}: {e}).")
+            return
+        if not p:
+            return
+        p["de"] = clave_de(actual)
+        p["artista"] = p["artista"] or actual["artista"]
+        prediccion = p
+        log(f"Siguiente prevista: {p['artista']} - {p['titulo']}" + (" (otra cara)" if p["vuelta"] else "") + ".")
+        try:
+            await asyncio.to_thread(lrc.buscar, p["artista"], p["titulo"], (actual.get("album"),),
+                                    titulo_para_buscar(p["titulo"]))
+        except Exception:
+            pass                 # ya se intentará al anticiparla
 
     while True:
         est = leer_estado()
@@ -434,6 +600,7 @@ async def main():
                 log("Sin emisión: borro el tema y la sesión.")
                 actual = {}
                 sesion.reiniciar()
+                sincro = prediccion = anticipada = None
                 pantalla.quitar_letra()
                 escribir_tema({})
                 await pintar_ficha(None)
@@ -443,19 +610,39 @@ async def main():
 
         # Pista nueva (el capturador ha visto acabar un hueco): reconocer en
         # cuanto haya unos segundos de canción. Un hueco largo es cambio de
-        # disco (o de cara): sesión nueva.
+        # disco (o de cara): sesión nueva, guardando la vieja por si es la
+        # cara B. Si la que sonaba estaba acabando y se sabe la siguiente,
+        # se anticipa.
         pista = leer_pista()
         if pista and pista != pista_vista:
             pista_vista = pista
-            # Acabó la canción: la letra fuera hasta reconocer la siguiente.
-            # Se guarda la letra: si era un falso cambio (pasaje muy
-            # bajo) y Shazam vuelve a dar la misma canción, reaparece.
-            if pantalla.sincro:
-                pantalla.sincro = None
-                await pintar_ficha()
+            inicio = cuando_anticipar(prediccion, sincro, actual, pista)
             if pista[1] >= SILENCIO_NUEVO_DISCO and sesion.canciones:
                 log(f"Hueco de {int(pista[1])} s: posible disco nuevo, sesión nueva.")
-                sesion.reiniciar()
+                sesion.reiniciar(guardar=True)
+            if inicio is not None:
+                p = prediccion
+                tema = {"cancion": p["titulo"], "artista": p["artista"],
+                        "album": actual.get("album", ""), "ano": actual.get("ano", ""), "sello": "",
+                        "portada": actual.get("portada", ""), "shazam": "",
+                        "musicbrainz": actual.get("musicbrainz", ""),
+                        "actualizado": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+                anticipada = {"restaurar": not sesion.canciones and sesion.anterior is not None}
+                actual, prediccion = tema, None
+                sincro = lrc.Sincro(0.0, inicio, DESFASE_LETRA)
+                pantalla.quitar_letra()
+                letra = await asyncio.to_thread(buscar_letra, tema, "")
+                if letra:
+                    pantalla.letra, pantalla.sincro, pantalla.confirmada = letra, sincro, True
+                await pintar_ficha(tema)
+                publicar(tema)
+                log(f"Anticipo: {tema['artista']} - {tema['cancion']} (a confirmar con Shazam).")
+            elif pantalla.sincro:
+                # Acabó la canción: la letra fuera hasta reconocer la
+                # siguiente. Se guarda: si era un falso cambio (pasaje muy
+                # bajo) y Shazam vuelve a dar la misma canción, reaparece.
+                pantalla.sincro = None
+                await pintar_ficha()
             proxima = min(proxima, max(ahora + RETARDO_PISTA, ultima_consulta + MIN_ENTRE_CONSULTAS))
 
         if not sonando:
@@ -463,7 +650,7 @@ async def main():
         else:
             if silencio_desde and ahora - silencio_desde >= SILENCIO_NUEVO_DISCO and sesion.canciones:
                 log(f"{int(ahora - silencio_desde)} s sin música: posible disco nuevo, sesión nueva.")
-                sesion.reiniciar()
+                sesion.reiniciar(guardar=True)
             silencio_desde = None
             # De silencio a música: canción o cara nueva. Preguntar ya.
             if estado_previo != "Sonando":
@@ -486,50 +673,65 @@ async def main():
                 fallos_seguidos += 1
                 if fallos_seguidos == 1:
                     log("Shazam no reconoce lo que suena (se mantiene el tema anterior).")
+            elif mismo_tema(tema, actual):
+                fallos_seguidos = 0
+                offset = offset_de(resultado)
+                if offset is not None:
+                    sincro = lrc.Sincro(offset, t0, DESFASE_LETRA)
+                    if pantalla.letra:
+                        pantalla.sincro = sincro
+                if anticipada:
+                    # Acertada: entra en la sesión (tras dar la vuelta, la
+                    # del disco de antes) y se prevé la siguiente.
+                    if anticipada["restaurar"]:
+                        sesion.restaurar()
+                    anticipada = None
+                    log(f"Shazam confirma la anticipada: {actual['cancion']}.")
+                    try:
+                        await asyncio.to_thread(sesion.anadir, actual["artista"], actual["cancion"])
+                    except Exception as e:
+                        log(f"AVISO: MusicBrainz no responde ({type(e).__name__}: {e}).")
+                    await preparar()
+                if pantalla.letra and not pantalla.confirmada:
+                    pantalla.confirmada = True
+                    log("Letra: canción confirmada, sale la letra.")
+                if pantalla.letra:
+                    await pintar_ficha()
             else:
                 fallos_seguidos = 0
                 offset = offset_de(resultado)
-                misma = (tema["artista"], tema["cancion"]) == (actual.get("artista"), actual.get("cancion"))
-                if misma and pantalla.letra and offset is not None:
-                    # Reajuste de la sincronía; y segunda vez seguida: confirmada.
-                    pantalla.sincro = lrc.Sincro(offset, t0, DESFASE_LETRA)
+                if anticipada:
+                    log(f"Anticipación fallida: Shazam dice {tema['artista']} - {tema['cancion']}.")
+                    anticipada = None
+                album_shazam = tema["album"]
+                pantalla.quitar_letra()
+                try:
+                    disco = await asyncio.to_thread(sesion.anadir, tema["artista"], tema["cancion"])
+                except Exception as e:  # MusicBrainz caído: queda el álbum de Shazam
+                    log(f"AVISO: MusicBrainz no responde ({type(e).__name__}: {e}).")
+                    disco = sesion.disco
+                if disco:
+                    rgid, datos, portada = disco
+                    tema.update(album=datos["titulo"], ano=datos["fecha"][:4],
+                                sello="", musicbrainz=rgid)
+                    if portada:
+                        tema["portada"] = portada
+                tema["actualizado"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+                actual = tema
+                sincro = lrc.Sincro(offset, t0, DESFASE_LETRA) if offset is not None else None
+                escribir_tema(tema)
+                letra = await asyncio.to_thread(buscar_letra, tema, album_shazam)
+                if letra and sincro:
+                    pantalla.letra, pantalla.sincro = letra, sincro
+                    # Casa con el disco que ya sonaba (≥2 canciones): vale.
+                    # Si no, a confirmar con otra consulta enseguida.
+                    pantalla.confirmada = sesion.cuadra and len(sesion.canciones) >= 2
                     if not pantalla.confirmada:
-                        pantalla.confirmada = True
-                        log("Letra: canción confirmada, sale la letra.")
-                    await pintar_ficha()
-                if not misma:
-                    album_shazam = tema["album"]
-                    pantalla.quitar_letra()
-                    try:
-                        disco = await asyncio.to_thread(sesion.anadir, tema["artista"], tema["cancion"])
-                    except Exception as e:  # MusicBrainz caído: queda el álbum de Shazam
-                        log(f"AVISO: MusicBrainz no responde ({type(e).__name__}: {e}).")
-                        disco = sesion.disco
-                    if disco:
-                        rgid, datos, portada = disco
-                        tema.update(album=datos["titulo"], ano=datos["fecha"][:4],
-                                    sello="", musicbrainz=rgid)
-                        if portada:
-                            tema["portada"] = portada
-                    tema["actualizado"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
-                    actual = tema
-                    escribir_tema(tema)
-                    letra = await asyncio.to_thread(buscar_letra, tema, album_shazam)
-                    if letra and offset is not None:
-                        pantalla.letra = letra
-                        pantalla.sincro = lrc.Sincro(offset, t0, DESFASE_LETRA)
-                        # Casa con el disco que ya sonaba (≥2 canciones): vale.
-                        # Si no, a confirmar con otra consulta enseguida.
-                        pantalla.confirmada = sesion.cuadra and len(sesion.canciones) >= 2
-                        if not pantalla.confirmada:
-                            proxima = min(proxima, time.monotonic() + CONFIRMAR)
-                    await pintar_ficha(tema)
-                    # Un solo texto libre (StreamTitle): el álbum va entre corchetes.
-                    titulo = f"{tema['artista']} - {tema['cancion']}"
-                    if tema.get("album"):
-                        titulo += f" [{tema['album']}]"
-                    poner_titulo_icecast(titulo)
-                    log(f"Suena: {tema['artista']} - {tema['cancion']} ({tema['album']}, {tema['ano']})")
+                        proxima = min(proxima, time.monotonic() + CONFIRMAR)
+                await pintar_ficha(tema)
+                publicar(tema)
+                log(f"Suena: {tema['artista']} - {tema['cancion']} ({tema['album']}, {tema['ano']})")
+                await preparar()
 
         await asyncio.sleep(SONDEO)
 

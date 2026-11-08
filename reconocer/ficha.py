@@ -119,13 +119,14 @@ def _guardar(lienzo, destino):
     os.replace(tmp, destino)
 
 
-def pintar(tema, destino, letra=None, idx=None):
+def pintar(tema, destino, letra=None, idx=None, sincronizada=True):
     """Escribe la ficha en `destino` (con reemplazo atómico). tema=None o sin
     canción -> imagen por defecto. Si la portada no baja, ficha sin ella.
     Con `letra` (lista de (segundo, línea)) e `idx` (línea actual; -1 antes
-    de la primera), el diseño con letra."""
+    de la primera), el diseño con letra; sin sincronizar, `idx` es la
+    primera línea de la página y no se resalta ninguna."""
     if tema and tema.get("cancion") and letra:
-        return _guardar(_con_letra(tema, letra, idx), destino)
+        return _guardar(_con_letra(tema, letra, idx, sincronizada), destino)
     if not tema or not tema.get("cancion"):
         lienzo = _rellenar(Image.open(POR_DEFECTO).convert("RGB"), ANCHO, ALTO)
     else:
@@ -177,7 +178,7 @@ Y_LETRA = 270                  # dónde empieza el párrafo
 ANTES = 2
 
 
-def _con_letra(tema, letra, idx):
+def _con_letra(tema, letra, idx, sincronizada=True):
     lienzo, portada = _fondo(tema)
     d = ImageDraw.Draw(lienzo)
     y0 = 50
@@ -200,6 +201,17 @@ def _con_letra(tema, letra, idx):
     f_actual, f_otra = _fuente(True, 32), _fuente(False, 29)
     salto = 41                 # alto de renglón
     y, fin = Y_LETRA, ALTO - 30
+    if not sincronizada:
+        # Página de letra sin marcas de tiempo: todas iguales, sin resaltar.
+        d.text((X_LETRA, ALTO - 38), "letra sin sincronizar", font=_fuente(False, 18), fill=(120, 120, 130))
+        y, fin = Y_LETRA, ALTO - 50
+        for texto in (t for _, t in letra[max(idx, 0):]):
+            for renglon in _partir(d, texto, f_otra, ancho, 2):
+                if y + salto > fin:
+                    return lienzo
+                d.text((X_LETRA, y), renglon, font=f_otra, fill=(215, 215, 222))
+                y += salto
+        return lienzo
     # Empezar ANTES líneas con texto por encima de la actual.
     desde, vistas = max(idx, 0), 0
     while desde > 0 and vistas < ANTES:

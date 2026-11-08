@@ -1,10 +1,12 @@
-"""Letra sincronizada de lo que suena (LRCLIB) para la ficha del canal.
+"""Letra de lo que suena (LRCLIB) para la ficha del canal.
 
 LRCLIB (lrclib.net) es un servicio comunitario, gratuito y sin clave, que da
 letras con la marca de tiempo de cada línea (formato LRC). Se busca por
 artista y canción y, entre los resultados con letra sincronizada, se prefiere
 el que coincide con el disco que suena; si no, la duración más repetida (la
 versión «normal» de la canción, no un directo o una edición de radio).
+Si solo hay letra sin marcas de tiempo, se usa esa: se reparte a lo largo de
+la canción y la ficha la enseña por páginas, sin resaltar línea.
 
 Las letras solo viven en memoria del reconocedor: no se escriben en disco ni
 en el log (solo cuántas líneas tienen).
@@ -58,11 +60,12 @@ def _buscar(artista, cancion):
         return json.load(r)
 
 
-def elegir(resultados, artista, albumes):
-    """El resultado con letra sincronizada que mejor encaja, o None."""
+def elegir(resultados, artista, albumes, campo="syncedLyrics"):
+    """El resultado con letra (`campo`: syncedLyrics o plainLyrics) que mejor
+    encaja, o None."""
     art = normalizar(artista)
     buenos = [r for r in resultados
-              if r.get("syncedLyrics") and not r.get("instrumental")
+              if (r.get(campo) or "").strip() and not r.get("instrumental")
               and art and (art in normalizar(r.get("artistName")) or normalizar(r.get("artistName")) in art)]
     if not buenos:
         return None
@@ -74,24 +77,50 @@ def elegir(resultados, artista, albumes):
     return max(buenos, key=lambda r: (normalizar(r.get("albumName")) in albumes, votos(r)))
 
 
+# Letra sin sincronizar: se reparte entre estos tantos por uno de la
+# canción (la intro y el final suelen ser instrumentales) y se enseña por
+# páginas, sin resaltar ninguna línea.
+SIN_SINCRO_DESDE, SIN_SINCRO_HASTA = 0.08, 0.92
+DURACION_SUPUESTA = 240
+
+
+def repartir(texto, duracion):
+    """[(segundo estimado, línea)] para una letra sin marcas de tiempo."""
+    lineas = [l.strip() for l in (texto or "").splitlines() if l.strip()]
+    dur = duracion or DURACION_SUPUESTA
+    ini, fin = dur * SIN_SINCRO_DESDE, dur * SIN_SINCRO_HASTA
+    paso = (fin - ini) / max(len(lineas), 1)
+    return [(ini + n * paso, l) for n, l in enumerate(lineas)]
+
+
 def buscar(artista, cancion, albumes=(), titulo_corto=None):
-    """Letra sincronizada como {"lineas": [(s, texto)], "duracion": s,
-    "album": ...}, o None si no la hay. Lanza OSError/ValueError si LRCLIB no
-    responde (entonces no se guarda en la caché y se reintenta otra vez)."""
+    """Letra como {"lineas": [(s, texto)], "duracion": s, "album": ...,
+    "sincronizada": bool}, o None si no la hay. Primero la sincronizada; si
+    LRCLIB solo tiene la letra sin marcas, esa, con tiempos estimados
+    (repartir). Lanza OSError/ValueError si LRCLIB no responde (entonces no
+    se guarda en la caché y se reintenta otra vez)."""
     clave = (normalizar(artista), normalizar(cancion))
     if clave in _cache:
         return _cache[clave]
-    elegido = None
+    todos = []
     for titulo in dict.fromkeys(t for t in (cancion, titulo_corto) if t):
-        elegido = elegir(_buscar(artista, titulo), artista, albumes)
-        if elegido:
+        todos += _buscar(artista, titulo)
+        if elegir(todos, artista, albumes):
             break
     letra = None
+    elegido = elegir(todos, artista, albumes)
     if elegido:
         lineas = parsear_lrc(elegido["syncedLyrics"])
         if len(lineas) >= 3:
             letra = {"lineas": lineas, "duracion": elegido.get("duration") or 0,
-                     "album": elegido.get("albumName") or ""}
+                     "album": elegido.get("albumName") or "", "sincronizada": True}
+    if not letra:
+        elegido = elegir(todos, artista, albumes, "plainLyrics")
+        if elegido:
+            lineas = repartir(elegido["plainLyrics"], elegido.get("duration") or 0)
+            if len(lineas) >= 3:
+                letra = {"lineas": lineas, "duracion": elegido.get("duration") or DURACION_SUPUESTA,
+                         "album": elegido.get("albumName") or "", "sincronizada": False}
     _cache[clave] = letra
     if len(_cache) > 500:
         _cache.pop(next(iter(_cache)))
