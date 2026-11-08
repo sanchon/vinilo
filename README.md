@@ -446,8 +446,9 @@ qué disco y qué canción suenan:
     `posición = offset + (ahora − t0) + VINILO_LETRA_DESFASE`. Cada consulta
     a Shazam de la misma canción la reajusta. El trozo y el canal salen del
     mismo mount y los dos entran con la ráfaga de Icecast (`burst-size`
-    64 KB ≈ 1,6 s), que se compensa. `timeskew` del plato medido: 0,03 %
-    (despreciable). La tarea `animar()` mira la línea cada 0,25 s y repinta
+    64 KB ≈ 1,6 s), que se compensa: con desfase 0 Hugo la vio a la par en
+    la tele (2026-11-08, *Una calle de París*). `timeskew` del plato medido:
+    0,03 % (despreciable). La tarea `animar()` mira la línea cada 0,25 s y repinta
     solo al cambiar (0,15 s por repintado: el fondo desenfocado y la portada
     se guardan por canción).
   - **Falsos positivos**: Shazam dio una vez *Safe and Sound* (Capital
