@@ -26,9 +26,9 @@ Con el resultado:
     resaltada; si solo hay letra sin sincronizar, por páginas. Shazam da en qué segundo de la canción va el trozo
     (offset) y con eso se sigue la canción, reajustando en cada consulta.
     Contra los falsos positivos de Shazam (una canción de otro artista en
-    mitad de un disco), la letra solo sale cuando la canción está
-    confirmada: casa con el disco de la sesión o Shazam la da dos veces
-    seguidas (la segunda consulta se adelanta a CONFIRMAR s).
+    mitad de un disco): si la canción contradice el disco de la sesión, la
+    letra espera a que Shazam la dé dos veces seguidas (la segunda consulta
+    se adelanta a CONFIRMAR s). La primera de un disco sale enseguida.
   - Anticipación: siempre que se sepa el disco (ya con una canción), al
     cambiar de pista se pasa ya a la canción siguiente del disco
     (lista de canciones de MusicBrainz), con su letra desde el primer
@@ -712,6 +712,7 @@ async def main():
                     anticipada = None
                 album_shazam = tema["album"]
                 pantalla.quitar_letra()
+                previas = len(sesion.canciones)
                 try:
                     disco = await asyncio.to_thread(sesion.anadir, tema["artista"], tema["cancion"])
                 except Exception as e:  # MusicBrainz caído: queda el álbum de Shazam
@@ -730,9 +731,11 @@ async def main():
                 letra = await asyncio.to_thread(buscar_letra, tema, album_shazam)
                 if letra and sincro:
                     pantalla.letra, pantalla.sincro = letra, sincro
-                    # Casa con el disco que ya sonaba (≥2 canciones): vale.
-                    # Si no, a confirmar con otra consulta enseguida.
-                    pantalla.confirmada = sesion.cuadra and len(sesion.canciones) >= 2
+                    # Primera canción del disco (no hay con qué contradecirse)
+                    # o casa con el disco que ya sonaba: vale. Si contradice
+                    # el disco (falso positivo típico de Shazam), a confirmar
+                    # con otra consulta enseguida.
+                    pantalla.confirmada = previas == 0 or sesion.cuadra
                     if not pantalla.confirmada:
                         proxima = min(proxima, time.monotonic() + CONFIRMAR)
                 await pintar_ficha(tema)

@@ -452,10 +452,12 @@ qué disco y qué canción suenan:
     solo al cambiar (0,15 s por repintado: el fondo desenfocado y la portada
     se guardan por canción).
   - **Falsos positivos**: Shazam dio una vez *Safe and Sound* (Capital
-    Cities) en mitad de Duncan Dhu. La letra solo sale con la canción
-    **confirmada**: casa con el disco de la sesión (≥2 canciones) o Shazam
-    la da dos veces seguidas (la segunda consulta se adelanta a 20 s). Sin
-    confirmar, la ficha normal.
+    Cities) en mitad de Duncan Dhu. Si la canción **contradice el disco**
+    de la sesión, la letra espera a que Shazam la dé dos veces seguidas (la
+    segunda consulta se adelanta a 20 s). La **primera de un disco** (o de
+    una cara) sale en cuanto Shazam la reconoce (~25 s): no hay con qué
+    contradecirse y, si falla, la siguiente consulta corrige (Hugo, para no
+    esperar ~1 min).
   - **Letra sin sincronizar** (si LRCLIB solo tiene `plainLyrics`; la
     sincronizada siempre manda): se reparten las líneas entre el 8 % y el
     92 % de la canción (intro y final suelen ser instrumentales) y se
