@@ -70,8 +70,13 @@ PISTA_DB="${VINILO_PISTA_DB:--42}"
 PISTA_SALIDA_DB="${VINILO_PISTA_SALIDA_DB:--38}"
 PISTA_VENTANAS="${VINILO_PISTA_VENTANAS:-3}"
 PISTA="${VINILO_PISTA:-/estado/vinilo-pista}"
+# Minutos sin señal (y sin oyentes) tras los que el capturador se pone en
+# pausa él solo, como el botón del panel: suelta la tarjeta y no gasta nada.
+# Se reanuda desde el panel o abriendo el canal en Jellyfin (canal.ts).
+# Petición de Hugo (2026-11-08). 0 = nunca.
+AUTOPAUSA_MIN="${VINILO_AUTOPAUSA_MIN:-15}"
 # Cada cuánto se revisa si hay que cambiar de modo.
-SONDEO="${VINILO_SONDEO_SEG:-5}"
+SONDEO="${VINILO_SONDEO_SEG:-2}"
 ESPERA="${VINILO_ESPERA_SEG:-5}"
 
 # --- Estado para Homepage -----------------------------------------------
@@ -157,6 +162,20 @@ procesar_niveles() {
         case "$linea" in
             *lavfi.astats.Overall.RMS_level=*) rms="${linea##*RMS_level=}" ;;
             *Parsed_ametadata*) continue ;;   # el "frame:N pts:..." de cada medida
+            "senal alta "*)
+                # De detectar_pistas: vuelve la señal. Se publica ya, sin
+                # esperar a la medida de 15 s, para que el bucle (y
+                # vinilo-video) arranquen al momento.
+                v="${linea##* }"
+                if awk -v v="$v" -v u="$UMBRAL" 'BEGIN{exit !(v+0 > u+0)}'; then
+                    estado="Sonando"
+                else
+                    estado="En silencio"
+                fi
+                nivel="$(awk -v v="$v" 'BEGIN{printf "%.1f dB", v+0}')"
+                escribir_estado "$estado" "$nivel" "$emision"
+                echo "señal ($nivel)"
+                continue ;;
             "pista nueva "*)
                 # De detectar_pistas: vuelve la música tras un hueco de <dur>
                 # s. Se publica como "<epoch> <duración>".
@@ -192,12 +211,21 @@ procesar_niveles() {
 # de 0,5 s (canal 1, "lavfi.astats.1.RMS_level") y, cuando acaba un hueco,
 # escribe "pista nueva <duración>". El resto lo deja pasar. fflush: si no, awk
 # acumula la salida y los avisos llegarían tarde.
+# También avisa de "senal alta <dB>" en cuanto hay 2 s seguidos por encima de
+# UMBRAL_EMITIR tras al menos 10 s por debajo: en reposo, la medida de 15 s
+# tardaba hasta 15 s en enterarse de que había vuelto la música.
 detectar_pistas() {
-    awk -v lim="$PISTA_DB" -v sal="$PISTA_SALIDA_DB" -v n="$PISTA_VENTANAS" '
+    awk -v lim="$PISTA_DB" -v sal="$PISTA_SALIDA_DB" -v n="$PISTA_VENTANAS" -v emi="$UMBRAL_EMITIR" '
+    BEGIN { callado = 20 }   # al arrancar cuenta como "venía de silencio"
     /lavfi\.astats\.1\.RMS_level=/ {
         v = $0; sub(/.*RMS_level=/, "", v)
         if (v ~ /inf/) v = -120
         v += 0
+        if (v > emi) {
+            alto++
+            if (alto == 4 && callado >= 20) { printf "senal alta %.1f\n", v; fflush() }
+            if (alto >= 4) callado = 0
+        } else { alto = 0; callado++ }
         if (v < lim) bajo++
         else if (v > sal) {
             if (bajo >= n) { printf "pista nueva %.1f\n", bajo * 0.5; fflush() }
@@ -309,6 +337,7 @@ hay_oyentes() {
 trap 'kill 0' INT TERM
 
 silencio_desde=0
+sin_senal_desde=0
 
 while :; do
     # 1) ¿Está el aparato?
@@ -325,7 +354,7 @@ while :; do
         if [ -n "$pid" ] || [ "$modo" != pausado ]; then
             parar_ffmpeg
             modo=pausado
-            log_cambio "Pausado a mano ($PAUSA): la entrada de audio queda libre."
+            log_cambio "Pausado ($PAUSA): la entrada de audio queda libre."
         fi
         # Se reescribe en cada vuelta y no solo al entrar en pausa: al matar
         # ffmpeg, su parser aún alcanza a publicar una última medida y dejaría
@@ -361,6 +390,7 @@ while :; do
     # 5) Decidir el modo según la señal y quién esté escuchando.
     if hay_senal || hay_oyentes || [ -f "$FORZAR" ]; then
         silencio_desde=0
+        sin_senal_desde=0
         if [ "$modo" != completo ]; then
             if [ -f "$FORZAR" ]; then
                 log_cambio "Emisión pedida desde el panel: arrancando."
@@ -380,6 +410,18 @@ while :; do
             parar_ffmpeg
             arrancar_ffmpeg medida "$card"
             silencio_desde=0
+        fi
+    fi
+
+    # 6) Pausa automática tras AUTOPAUSA_MIN sin señal ni oyentes (el reposo
+    # llega antes, a los IDLE_MIN). Es la misma bandera que el botón.
+    if [ "$AUTOPAUSA_MIN" -gt 0 ]; then
+        if [ "$sin_senal_desde" -eq 0 ]; then
+            hay_senal || hay_oyentes || sin_senal_desde="$(date +%s)"
+        elif [ $(( $(date +%s) - sin_senal_desde )) -ge $((AUTOPAUSA_MIN * 60)) ]; then
+            log_cambio "Sin señal desde hace ${AUTOPAUSA_MIN} min: me pongo en pausa (se reanuda desde el panel o abriendo el canal)."
+            : > "$PAUSA" 2>/dev/null || true
+            sin_senal_desde=0
         fi
     fi
 

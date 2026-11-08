@@ -50,17 +50,25 @@ costaba ~19% de un core las 24 horas, de ahí los modos:
 |---|---|---|
 | **Emitiendo** | Todas las salidas: MP3 y FLAC | ~19% de un core |
 | **Reposo** | Solo entrada ALSA y análisis de nivel, sin codificar nada. Es lo que permite enterarse de que ha vuelto la música | **2,9%** |
-| **Pausado** | Ni ffmpeg. Lo pone el botón del panel; libera la entrada ALSA, así que también sirve para grabar el plato desde otro sitio | **0%** |
+| **Pausado** | Ni ffmpeg. Lo pone el botón del panel, o él solo tras 15 min sin señal; libera la entrada ALSA, así que también sirve para grabar el plato desde otro sitio | **0%** |
 
 Pasa a *Emitiendo* en cuanto el nivel supera `VINILO_EMITIR_UMBRAL_DB`
 (−70 dB) **o** hay alguien escuchando, y vuelve a *Reposo* tras
 `VINILO_IDLE_MIN` (5 min) por debajo de ese umbral y sin oyentes. Mismo
-criterio que `vinilo-video`, que va de ~9% a 0%.
+criterio que `vinilo-video`, que va de ~9% a 0%. Tras
+`VINILO_AUTOPAUSA_MIN` (**15 min** sin señal ni oyentes, contados desde que
+deja de sonar) se pone **en pausa él solo** (la misma bandera que el botón;
+petición de Hugo, 2026-11-08). De la pausa se sale con el panel o **abriendo
+el canal** (Jellyfin o VLC, ver `canal.ts`).
 
-**La contrapartida**: con el plato parado no hay mounts. Si abres VLC o el
-canal de Jellyfin antes de bajar la aguja, no hay nada que oír; vuelve solo
-al detectar señal (hasta 15 s, lo que tarda la medida de reposo, más unos
-segundos en emitir; el canal de vídeo, ~20–25 s desde que quitas la pausa).
+**Arranque rápido**: en reposo no espera a la medida de 15 s. La medida fina
+de 0,5 s (`detectar_pistas`) avisa de «señal» en cuanto hay 2 s seguidos por
+encima de −70 dB tras ≥10 s por debajo, y el bucle mira cada 2 s: emite a
+los ~2–4 s de bajar la aguja (antes, hasta 15 s más).
+
+**La contrapartida**: en reposo o en pausa no hay mounts. Las URL directas
+de Icecast dan 404 hasta que vuelve la señal (o se pulsa *Escuchar*); el
+canal de vídeo, abierto por `canal.ts`, arranca solo.
 
 **Publicado en Internet tras Authelia** (`one_factor`, grupo `admins`):
 
@@ -82,7 +90,7 @@ esas, la URL directa de la LAN, que sigue abierta sin login.
 | Cualquiera con VLC | Medio → Abrir ubicación de red → la URL de la LAN |
 | Sin pérdida (VLC, navegador) | `http://servidor.lan:8000/vinilo.flac` (Ogg FLAC, solo LAN) |
 | FireTV / AndroidTV | VLC for Android → *Nueva transmisión* → la URL de la LAN |
-| Dar de alta la emisora (VLC, apps de radio) | `http://servidor.lan:8010/vinilo.m3u`: MP3, FLAC y el canal con portada (vídeo), con nombre y logo (`escuchar.m3u`, servida por el panel; solo LAN) |
+| Dar de alta la emisora (VLC, apps de radio) | `http://servidor.lan:8010/vinilo.m3u`: MP3, FLAC y el canal con portada (vídeo, por `canal.ts`: arranca aunque esté en pausa), con nombre y logo (`escuchar.m3u`, servida por el panel; solo LAN) |
 
 Lo que suena viaja **dentro del MP3** (metadatos ICY): `StreamTitle='Artista -
 Canción [Álbum]'`, que es lo que enseñan VLC y las apps de radio (ver
@@ -244,9 +252,12 @@ ningún canal, aunque esté en la pestaña Canales). Por eso hay dos piezas más
 
   El umbral de arranque (−70 dB) es más sensible que el de "Sonando" (−50) a
   propósito: con el plato girando y la aguja en un surco mudo ya se supera, o
-  sea que el canal está listo antes de que empiece la música. **La
-  contrapartida**: si abres el canal en Jellyfin con el plato parado, no
-  existe y da error. Pon el disco primero (la guía lo avisa: ver abajo).
+  sea que el canal está listo antes de que empiece la música.
+
+  También arranca **sin señal** si lo pide `canal.ts` (bandera `canal` en
+  `/opt/dockerapps/vinilo/control/`, montada en solo lectura; vale 90 s): es
+  lo que pasa al abrir el canal en Jellyfin con el plato parado o en pausa.
+  Sin música, la guía no pasa a «Sonando»: se queda en «Plato parado».
 
   El nivel lo lee del `vinilo.json` que escribe el capturador (montado en solo
   lectura), y los oyentes del `status-json.xsl` de Icecast.
@@ -290,10 +301,35 @@ Guide*). Al cambiar las imágenes: rebuild de la imagen y recrear
 API (`/LiveTv/TunerHosts` y `/LiveTv/ListingProviders`); se revisan en *Panel
 → Live TV*.
 
-La URL del canal es la **interna** (`http://icecast:8000/vinilo.ts`) a
-propósito: la pública está tras Authelia y Jellyfin no sabría autenticarse.
-Con el plato apagado no hay mount y el canal da error al abrirlo: es lo
-esperado, no hay nada que oír.
+### Abrir el canal lo arranca: `canal.ts`
+
+Desde el 2026-11-08 la m3u de Jellyfin no apunta a Icecast sino a
+**`http://vinilo-control:8010/canal.ts`**, un CGI del panel. Al abrir el
+canal:
+
+1. Si el mount `.ts` ya existe, redirige (302) a Icecast al momento.
+2. Si no (reposo o **pausa**): quita la pausa, deja `forzar` (el capturador
+   emite aunque no haya señal) y `canal` (vinilo-video arranca aunque no haya
+   señal), espera a que aparezca el mount (máx. 40 s) y redirige. Medido
+   desde pausa: **302 en 8 s**, con el canal emitiendo. Si no aparece, 503.
+
+Detalles con su porqué:
+- Se llama **`.ts`** a propósito: Jellyfin decide cómo tratar un canal M3U por
+  la **extensión de la URL** (`.ts` → flujo compartido sin más; sin extensión
+  hace un HEAD; con otra, otro tipo de flujo). `httpd.conf` hace que los `.ts`
+  de `/www` se ejecuten como CGI (`*.ts:/bin/sh`).
+- busybox httpd no interpreta la cabecera `Status:` de un CGI: la línea de
+  estado (`HTTP/1.0 302 Found`) la escribe el script entera.
+- Destino según quién pregunte: por la red de Docker (`vinilo-control:8010`,
+  Jellyfin) → `http://icecast:8000/vinilo.ts`; por la LAN (`servidor.lan:8010`,
+  VLC con `vinilo.m3u`) → `http://servidor.lan:8000/vinilo.ts`.
+- **Refrescar la guía no abre las URL de los canales** (solo lee la m3u):
+  comprobado, 0 peticiones a `canal.ts` en un Refresh Guide. Si no fuera así,
+  cada refresco quitaría la pausa.
+- Cada petición queda en `docker logs vinilo-control` («canal.ts: …»).
+
+La pública (`tocadiscos.example.org`) no sirve para esto: está tras Authelia y
+Jellyfin no sabría autenticarse.
 
 ## Reconocimiento (Shazam)
 
@@ -395,8 +431,9 @@ escuchar») y las imágenes de `img/`. Por dentro solo maneja dos ficheros en
 
 | Fichero | Quién lo crea | Qué hace |
 |---|---|---|
-| `pausa` | El botón | Mientras exista, `capturar.sh` no arranca ningún ffmpeg y publica `Pausado` |
-| `forzar` | El enlace *Escuchar* | Pide emisión aunque no haya señal. De un solo uso: lo borra el capturador al atenderlo |
+| `pausa` | El botón, o el capturador tras 15 min sin señal | Mientras exista, `capturar.sh` no arranca ningún ffmpeg y publica `Pausado` |
+| `forzar` | El enlace *Escuchar* y `canal.ts` | Pide emisión aunque no haya señal. De un solo uso: lo borra el capturador al atenderlo |
+| `canal` | `canal.ts` | vinilo-video arranca el canal aunque no haya señal (vale 90 s desde que se crea) |
 
 `forzar` existe porque en reposo no hay mount y el stream daría 404: al pulsar
 *Escuchar* se pide la emisión, el navegador pasa por una sala de espera de

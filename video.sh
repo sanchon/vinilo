@@ -36,6 +36,11 @@ UMBRAL="${VINILO_VIDEO_UMBRAL_DB:--70}"
 # Minutos por debajo del umbral (y sin nadie viendo) antes de cortar.
 IDLE_MIN="${VINILO_VIDEO_IDLE_MIN:-5}"
 SONDEO="${VINILO_VIDEO_SONDEO_SEG:-2}"
+# Bandera que deja canal.ts (vinilo-control) al abrir el canal desde Jellyfin:
+# arrancar aunque no haya señal ("ponerlo a emitir sin más", Hugo). Vale
+# CANAL_SEG segundos; a partir de ahí lo mantiene vivo quien lo esté viendo.
+CANAL="${VINILO_CANAL:-/control/canal}"
+CANAL_SEG=90
 
 # --- Guía de Jellyfin ------------------------------------------------------
 # La guía (XMLTV) dice si el plato está girando: al arrancar o parar el
@@ -95,6 +100,11 @@ hay_mp3() {
             [.icestats.source] | flatten
             | any(.[]; .listenurl != null and (.listenurl | endswith("/" + $m)))' \
             >/dev/null 2>&1
+}
+
+pedido_canal() {
+    [ -f "$CANAL" ] || return 1
+    [ $(( $(date +%s) - $(stat -c %Y "$CANAL" 2>/dev/null || echo 0) )) -lt "$CANAL_SEG" ]
 }
 
 # Oyentes conectados al canal: mientras alguien lo esté viendo no se corta,
@@ -251,23 +261,28 @@ while :; do
         pid=""
     fi
 
-    if hay_senal; then
+    if hay_senal || { [ -z "$pid" ] && pedido_canal; }; then
         silencio_desde=0
         if [ -z "$pid" ]; then
             if hay_mp3; then
-                log_cambio "Hay señal: arrancando el canal de vídeo en $MOUNT_TS."
+                if hay_senal; then
+                    log_cambio "Hay señal: arrancando el canal de vídeo en $MOUNT_TS."
+                else
+                    log_cambio "Canal abierto desde Jellyfin: arrancando sin señal en $MOUNT_TS."
+                fi
                 emitir
             else
-                log_cambio "Hay señal; espero a que el capturador publique el MP3."
+                log_cambio "Espero a que el capturador publique el MP3."
             fi
         fi
-        [ -n "$pid" ] && marcar_guia sonando
+        # Solo con música: abierto desde Jellyfin sin disco, la guía sigue
+        # diciendo lo que había («Plato parado»).
+        [ -n "$pid" ] && hay_senal && marcar_guia sonando
     elif [ -n "$pid" ]; then
         # Sin señal y emitiendo: cortar solo si nadie está viendo el canal.
         if [ "$(oyentes)" != "0" ]; then
             silencio_desde=0
             log_cambio "Sin señal, pero hay alguien viendo el canal: sigo emitiendo."
-            marcar_guia sonando
         else
             [ "$silencio_desde" -eq 0 ] && silencio_desde="$(date +%s)"
             if [ $(( $(date +%s) - silencio_desde )) -ge $((IDLE_MIN * 60)) ]; then
@@ -277,8 +292,6 @@ while :; do
                 pid=""
                 silencio_desde=0
                 marcar_guia parado
-            else
-                marcar_guia sonando
             fi
         fi
     else
