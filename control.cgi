@@ -11,9 +11,19 @@ ESTADO="${VINILO_ESTADO_JSON:-/estado/vinilo.json}"
 TEMA="${VINILO_TEMA_JSON:-/estado/vinilo-tema.json}"
 STREAM="${VINILO_STREAM_URL:-/vinilo.mp3}"
 
+# Tras parar/arrancar, redirección a la URL sin la acción (Location "?": misma
+# ruta, query vacía). Sin esto, la página se quedaba en ?accion=parar y su
+# refresco automático (cada 15 s) volvía a pausar una y otra vez: deshacía la
+# pausa que quita canal.ts al abrir el canal desde Jellyfin (2026-11-08).
+# busybox httpd no entiende "Status:": la línea de estado va entera.
+volver() {
+    printf 'HTTP/1.0 303 See Other\r\nLocation: ?\r\nContent-Length: 0\r\n\r\n'
+    exit 0
+}
+
 case "${QUERY_STRING:-}" in
-    *accion=parar*)    : > "$PAUSA" 2>/dev/null ;;
-    *accion=arrancar*) rm -f "$PAUSA" 2>/dev/null ;;
+    *accion=parar*)    : > "$PAUSA" 2>/dev/null; volver ;;
+    *accion=arrancar*) rm -f "$PAUSA" 2>/dev/null; volver ;;
     *accion=escuchar*)
         # En reposo no hay mount y el stream daría 404: se pide la emisión y
         # se manda al oyente a una sala de espera de unos segundos.

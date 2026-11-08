@@ -312,6 +312,8 @@ canal:
    emite aunque no haya señal) y `canal` (vinilo-video arranca aunque no haya
    señal), espera a que aparezca el mount (máx. 40 s) y redirige. Medido
    desde pausa: **302 en 8 s**, con el canal emitiendo. Si no aparece, 503.
+   Desde Jellyfin (2026-11-08): la acepta sin problema (espera y
+   redirección); de abrir el canal en pausa a ver imagen, ~20 s.
 
 Detalles con su porqué:
 - Se llama **`.ts`** a propósito: Jellyfin decide cómo tratar un canal M3U por
@@ -441,7 +443,12 @@ unos segundos y para entonces ya está sonando (medido: el mount aparece en
 ~8 s). Si el oyente se queda, lo mantiene vivo el recuento de oyentes; si no,
 en `VINILO_IDLE_MIN` se vuelve al reposo.
 
-Dos detalles con su porqué, por si alguien los toca:
+Detalles con su porqué, por si alguien los toca:
+
+- Tras *Parar* o *Arrancar* el panel **redirige (303) a la URL sin la
+  acción** (`Location: ?`). Antes la página se quedaba en `?accion=parar` y su
+  refresco automático de 15 s volvía a pausar cada vez: deshizo la pausa que
+  quita `canal.ts` y el canal no arrancó desde Jellyfin (2026-11-08).
 
 - El httpd de busybox (que viene en `busybox-extras`, no en el busybox base
   de alpine) **no sabe usar un `.cgi` como índice**, así que la vía pública
