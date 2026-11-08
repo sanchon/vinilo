@@ -418,6 +418,13 @@ qué disco y qué canción suenan:
     candidatos** (`rgid:(…)`): sin acotar, *Sultans of Swing* tiene cientos
     de grabaciones y la del recopilatorio quedaba fuera de la primera página.
     Si ahí no aparece, búsqueda general paginada (hasta 400) y disco nuevo.
+  - **Canciones seguidas** (desde 2026-11-08): antes que vinilo, tipo y
+    fecha, gana la edición en la que las canciones de la sesión van **una
+    detrás de otra**, como han sonado. La búsqueda ya trae dónde está cada
+    canción en cada edición (`track-offset`), sin peticiones extra. Con
+    *Your Song* + *Rocket Man* ganaba *Greatest Hits* (1974, más antiguo,
+    donde son la 1 y la 6) y sonaba *The Very Best of Elton John* (1990,
+    la 1 y la 2). Así también acierta la anticipación (*Honky Cat*).
   - **Sesión** = mismo disco. Se reinicia sin emisión o tras ≥45 s sin música
     (cambiar de disco o darle la vuelta). Sin pausa entre discos, una canción
     de otro disco puede casar con una caja recopilatoria que tenga las dos.

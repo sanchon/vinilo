@@ -270,8 +270,30 @@ def discos_con(artista, titulo, grupos=None):
             ediciones[rel["id"]] = {
                 "grupo": g["id"], "titulo": g.get("title", ""), "tipo": g.get("primary-type"),
                 "sec": g.get("secondary-types") or [], "fecha": rel.get("date") or "9999",
-                "vinilo": any("Vinyl" in (m.get("format") or "") for m in rel.get("media", []))}
+                "vinilo": any("Vinyl" in (m.get("format") or "") for m in rel.get("media", [])),
+                # Dónde está la canción en esta edición (la búsqueda solo
+                # trae el disco/cara que la contiene): para ver si las
+                # canciones de la sesión van seguidas.
+                "posiciones": [posicion_en(rel)]}
     return ediciones
+
+
+def posicion_en(rel):
+    m = (rel.get("media") or [{}])[0]
+    try:
+        return (int(m.get("position") or 1), int(m.get("track-offset")))
+    except (TypeError, ValueError):
+        return None
+
+
+def seguidas(posiciones):
+    """Cuántas canciones de la sesión van justo detrás de la anterior en la
+    edición (misma cara/disco y una más, o la primera del siguiente)."""
+    n = 0
+    for a, b in zip(posiciones, posiciones[1:]):
+        if a and b and (b == (a[0], a[1] + 1) or (b[0] == a[0] + 1 and b[1] == 0)):
+            n += 1
+    return n
 
 
 def clave(titulo):
@@ -317,8 +339,12 @@ def rango(e):
 
 
 def elegir(candidatos):
-    # Edición en vinilo; luego el tipo de disco; luego la más antigua.
-    return min(candidatos.values(), key=lambda e: (not e["vinilo"], rango(e), e["fecha"]))
+    # La que tiene las canciones de la sesión seguidas, como han sonado (Your
+    # Song + Rocket Man: 1 y 2 en «The Very Best of Elton John» de 1990,
+    # sueltas en «Greatest Hits» de 1974, que ganaba por más antigua); luego
+    # edición en vinilo; el tipo de disco; la más antigua.
+    return min(candidatos.values(),
+               key=lambda e: (-seguidas(e["posiciones"]), not e["vinilo"], rango(e), e["fecha"]))
 
 
 def portada_caa(rgid):
@@ -408,7 +434,8 @@ class Sesion:
             # Con muchos discos candidatos la consulta acotada sería enorme:
             # entonces, búsqueda general (que se cruza igual).
             ed = discos_con(artista, titulo, grupos if len(grupos) <= 60 else None)
-            comunes = {k: v for k, v in self.candidatos.items() if k in ed}
+            comunes = {k: {**v, "posiciones": v["posiciones"] + ed[k]["posiciones"]}
+                       for k, v in self.candidatos.items() if k in ed}
         if comunes:
             self.candidatos = comunes
             self.cuadra = True
