@@ -402,6 +402,7 @@ qué disco y qué canción suenan:
     artista y disco a la derecha (cortados con «…» si no caben). Sin tema, el
     plato con «♪ Sonando». En `/opt/dockerapps/vinilo/fondo/actual.png`
     (montado en `vinilo-video`, solo lectura).
+    Con letra, otro diseño (ver «Letra en el canal»).
 - **Qué disco es: MusicBrainz, no Shazam.** Shazam acierta la canción, pero
   el álbum que da es uno cualquiera de los que la contienen («Tunnel of Love»
   salió como el recopilatorio *Private Investigations* de 2005 cuando sonaba
@@ -427,6 +428,37 @@ qué disco y qué canción suenan:
   - Probado con Dire Straits: cada canción suelta da su álbum original (*Love
     Over Gold*, *Brothers in Arms*, *Making Movies*); tres o más del
     recopilatorio dan *Money for Nothing* (1988), que era el que sonaba.
+- **Letra en el canal** (desde 2026-11-08, `reconocer/letra.py`): la ficha
+  pasa a cabecera pequeña (portada, canción, artista, disco) y debajo **un
+  párrafo** de letra: 2 líneas ya cantadas, la actual en negrita blanca y las
+  siguientes hasta llenar la pantalla. Párrafo y no una sola línea a
+  propósito (Hugo): si la sincronía se va unos segundos, la línea buena sigue
+  a la vista.
+  - **Fuente: LRCLIB** (`lrclib.net/api/search`, comunitario, gratis, sin
+    clave): letras con la marca de tiempo de cada línea (LRC). Shazam no da
+    letra con estas canciones. Entre los resultados con letra sincronizada
+    del mismo artista: el del disco que suena (MusicBrainz o Shazam) y, si
+    no, la duración más repetida. Las letras solo viven en la memoria del
+    reconocedor (caché de 500 canciones): ni disco ni log, que dice solo
+    cuántas líneas.
+  - **Sincronía**: Shazam devuelve `offset`, el segundo de la canción en que
+    empieza el trozo; con el instante en que se empezó a recibir,
+    `posición = offset + (ahora − t0) + VINILO_LETRA_DESFASE`. Cada consulta
+    a Shazam de la misma canción la reajusta. El trozo y el canal salen del
+    mismo mount y los dos entran con la ráfaga de Icecast (`burst-size`
+    64 KB ≈ 1,6 s), que se compensa. `timeskew` del plato medido: 0,03 %
+    (despreciable). La tarea `animar()` mira la línea cada 0,25 s y repinta
+    solo al cambiar (0,15 s por repintado: el fondo desenfocado y la portada
+    se guardan por canción).
+  - **Falsos positivos**: Shazam dio una vez *Safe and Sound* (Capital
+    Cities) en mitad de Duncan Dhu. La letra solo sale con la canción
+    **confirmada**: casa con el disco de la sesión (≥2 canciones) o Shazam
+    la da dos veces seguidas (la segunda consulta se adelanta a 20 s). Sin
+    confirmar, la ficha normal.
+  - **Se quita**: con un cambio de pista (vuelve si Shazam da otra vez la
+    misma canción: pasaje bajo tomado por hueco), 20 s después del final de
+    la letra, sin emisión, o si no hay letra sincronizada / es instrumental
+    / LRCLIB no responde (ficha normal; el resto sigue).
 - **Portada**: la de Cover Art Archive del disco elegido (`front-500`, la del
   disco y no la de la reedición digital); si no hay, la de Shazam.
 - Versiones fijadas en `reconocer/Dockerfile` (`shazamio==0.9.0`,

@@ -4,7 +4,9 @@ La pinta vinilo-reconocer al cambiar de canción y la emite vinilo-video como
 imagen fija (ffmpeg la vuelve a leer en cada fotograma, así que basta con
 reemplazar el fichero). Portada a la izquierda sobre un fondo hecho con la
 propia portada desenfocada y oscurecida; canción, artista y disco a la
-derecha. Sin tema, el plato con «♪ Sonando».
+derecha. Sin tema, el plato con «♪ Sonando». Con letra sincronizada
+(letra.py), cabecera pequeña arriba y la letra debajo, con la línea que
+suena resaltada; se repinta en cada línea.
 """
 import io
 import os
@@ -67,16 +69,16 @@ def _rellenar(img, ancho, alto):
     return img.crop((x, y, x + ancho, y + alto))
 
 
-def pintar(tema, destino):
-    """Escribe la ficha en `destino` (con reemplazo atómico). tema=None o sin
-    canción -> imagen por defecto. Si la portada no baja, ficha sin ella."""
-    if not tema or not tema.get("cancion"):
-        lienzo = _rellenar(Image.open(POR_DEFECTO).convert("RGB"), ANCHO, ALTO)
-    else:
+def _fondo(tema):
+    """(lienzo, portada) sin texto. La portada (bajarla, desenfocar el fondo)
+    es lo caro: con letra se repinta en cada línea, así que se guarda la
+    última."""
+    clave = tema.get("portada", "")
+    if _cache_fondo.get("clave") != clave:
         portada = None
-        if tema.get("portada"):
+        if clave:
             try:
-                portada = _bajar(tema["portada"])
+                portada = _bajar(clave)
             except Exception:
                 portada = None
         if portada:
@@ -84,16 +86,55 @@ def pintar(tema, destino):
             lienzo = ImageEnhance.Brightness(fondo).enhance(0.35)
         else:
             lienzo = Image.new("RGB", (ANCHO, ALTO), (18, 18, 24))
+        _cache_fondo.clear()
+        _cache_fondo.update(clave=clave, lienzo=lienzo, portada=portada, lados={})
+    return _cache_fondo["lienzo"].copy(), _cache_fondo["portada"]
+
+
+_cache_fondo = {}
+
+
+def _con_sombra(lienzo, portada, lado, x, y):
+    lados = _cache_fondo.setdefault("lados", {})
+    if lado not in lados:
+        sombra = Image.new("RGBA", (lado + 60, lado + 60), (0, 0, 0, 0))
+        ImageDraw.Draw(sombra).rectangle((30, 30, lado + 30, lado + 30), fill=(0, 0, 0, 170))
+        lados[lado] = (sombra.filter(ImageFilter.GaussianBlur(14)),
+                       portada.resize((lado, lado), Image.LANCZOS))
+    sombra, mini = lados[lado]
+    lienzo.paste(sombra, (x - 30 + 8, y - 30 + 12), sombra)
+    lienzo.paste(mini, (x, y))
+
+
+def _texto_disco(tema):
+    disco = tema.get("album", "")
+    if tema.get("ano"):
+        disco = f"{disco} · {tema['ano']}" if disco else tema["ano"]
+    return disco
+
+
+def _guardar(lienzo, destino):
+    tmp = destino + ".tmp.png"
+    lienzo.save(tmp, "PNG")
+    os.replace(tmp, destino)
+
+
+def pintar(tema, destino, letra=None, idx=None):
+    """Escribe la ficha en `destino` (con reemplazo atómico). tema=None o sin
+    canción -> imagen por defecto. Si la portada no baja, ficha sin ella.
+    Con `letra` (lista de (segundo, línea)) e `idx` (línea actual; -1 antes
+    de la primera), el diseño con letra."""
+    if tema and tema.get("cancion") and letra:
+        return _guardar(_con_letra(tema, letra, idx), destino)
+    if not tema or not tema.get("cancion"):
+        lienzo = _rellenar(Image.open(POR_DEFECTO).convert("RGB"), ANCHO, ALTO)
+    else:
+        lienzo, portada = _fondo(tema)
         d = ImageDraw.Draw(lienzo)
         y0 = (ALTO - LADO) // 2
         x_texto = MARGEN
         if portada:
-            # Sombra suave y portada.
-            sombra = Image.new("RGBA", (LADO + 60, LADO + 60), (0, 0, 0, 0))
-            ImageDraw.Draw(sombra).rectangle((30, 30, LADO + 30, LADO + 30), fill=(0, 0, 0, 170))
-            sombra = sombra.filter(ImageFilter.GaussianBlur(14))
-            lienzo.paste(sombra, (MARGEN - 30 + 8, y0 - 30 + 12), sombra)
-            lienzo.paste(portada.resize((LADO, LADO), Image.LANCZOS), (MARGEN, y0))
+            _con_sombra(lienzo, portada, LADO, MARGEN, y0)
             x_texto = MARGEN + LADO + 60
         ancho_texto = ANCHO - x_texto - MARGEN
 
@@ -101,9 +142,7 @@ def pintar(tema, destino):
             (_fuente(True, 50), tema.get("cancion", ""), (255, 255, 255), 3),
             (_fuente(False, 36), tema.get("artista", ""), (225, 225, 232), 2),
         ]
-        disco = tema.get("album", "")
-        if tema.get("ano"):
-            disco = f"{disco} · {tema['ano']}" if disco else tema["ano"]
+        disco = _texto_disco(tema)
         if disco:
             bloques.append((_fuente(False, 30), disco, (170, 170, 182), 2))
 
@@ -125,6 +164,62 @@ def pintar(tema, destino):
             y += alto_linea(fuente)
         d.text((x_texto, ALTO - MARGEN + 20), "♪ Vinilo · en directo", font=_fuente(False, 22), fill=(150, 150, 160))
 
-    tmp = destino + ".tmp.png"
-    lienzo.save(tmp, "PNG")
-    os.replace(tmp, destino)
+    _guardar(lienzo, destino)
+
+
+# --- Con letra: cabecera pequeña y un párrafo de letra debajo -------------
+# Un párrafo y no una sola línea: si la sincronía se va unos segundos, la
+# línea buena sigue a la vista (Hugo). La actual, resaltada; ANTES líneas
+# ya cantadas encima y las siguientes hasta llenar la pantalla.
+MINI = 170                     # portada en la cabecera
+X_LETRA = 90
+Y_LETRA = 270                  # dónde empieza el párrafo
+ANTES = 2
+
+
+def _con_letra(tema, letra, idx):
+    lienzo, portada = _fondo(tema)
+    d = ImageDraw.Draw(lienzo)
+    y0 = 50
+    x_texto = MARGEN
+    if portada:
+        _con_sombra(lienzo, portada, MINI, MARGEN, y0)
+        x_texto = MARGEN + MINI + 45
+    ancho = ANCHO - x_texto - MARGEN
+    cab = [(_fuente(True, 38), tema.get("cancion", ""), (255, 255, 255)),
+           (_fuente(False, 28), tema.get("artista", ""), (225, 225, 232)),
+           (_fuente(False, 24), _texto_disco(tema), (170, 170, 182))]
+    cab = [(f, _partir(d, t, f, ancho, 1)[0], c) for f, t, c in cab if t]
+    total = sum(f.size + 12 for f, _, _ in cab)
+    y = y0 + (MINI - total) // 2
+    for f, t, c in cab:
+        d.text((x_texto, y), t, font=f, fill=c)
+        y += f.size + 12
+
+    ancho = ANCHO - 2 * X_LETRA
+    f_actual, f_otra = _fuente(True, 32), _fuente(False, 29)
+    salto = 41                 # alto de renglón
+    y, fin = Y_LETRA, ALTO - 30
+    # Empezar ANTES líneas con texto por encima de la actual.
+    desde, vistas = max(idx, 0), 0
+    while desde > 0 and vistas < ANTES:
+        desde -= 1
+        vistas += bool(letra[desde][1])
+    for i in range(desde, len(letra)):
+        texto = letra[i][1]
+        if not texto:          # pausa instrumental: «♪» solo si es la actual
+            if i != idx:
+                continue
+            texto = "♪"
+        if i == idx:
+            fuente, color = f_actual, (255, 255, 255)
+        elif i < idx:
+            fuente, color = f_otra, (125, 125, 135)
+        else:
+            fuente, color = f_otra, (170, 170, 180)
+        for renglon in _partir(d, texto, fuente, ancho, 2):
+            if y + salto > fin:
+                return lienzo
+            d.text((X_LETRA, y), renglon, font=fuente, fill=color)
+            y += salto
+    return lienzo

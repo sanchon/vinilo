@@ -21,7 +21,14 @@ Con el resultado:
   - la ficha (ficha.py) que emite vinilo-video: portada, canción, artista y
     disco en una imagen 1280x720;
   - "Artista - Canción [Álbum]" como título del mount MP3 en Icecast (VLC,
-    apps de radio).
+    apps de radio);
+  - la letra sincronizada en la ficha (letra.py, de LRCLIB), con la línea
+    que suena resaltada. Shazam da en qué segundo de la canción va el trozo
+    (offset) y con eso se sigue la canción, reajustando en cada consulta.
+    Contra los falsos positivos de Shazam (una canción de otro artista en
+    mitad de un disco), la letra solo sale cuando la canción está
+    confirmada: casa con el disco de la sesión o Shazam la da dos veces
+    seguidas (la segunda consulta se adelanta a CONFIRMAR s).
 
 Cuándo pregunta a Shazam: RETARDO_PISTA segundos después de cada cambio de
 pista que detecta el capturador (silencedetect, /estado/vinilo-pista) y, como
@@ -46,6 +53,7 @@ from shazamio import Shazam
 # Se lanza con python -I, que no mete la carpeta del script en sys.path.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ficha  # noqa: E402
+import letra as lrc  # noqa: E402
 
 ICECAST = os.environ.get("VINILO_ICECAST", "icecast:8000")
 MOUNT = os.environ.get("VINILO_MOUNT", "/vinilo.mp3")
@@ -74,6 +82,13 @@ SILENCIO_NUEVO_DISCO = 45
 UA = "vinilo-srv3/1.0 (homelab; reconocimiento de discos)"
 MB = "https://musicbrainz.org/ws/2/recording"
 CAA = "https://coverartarchive.org/release-group/{}/front-500"
+# Letra: segundos que se adelanta (+) o atrasa (-) respecto a lo calculado.
+DESFASE_LETRA = float(os.environ.get("VINILO_LETRA_DESFASE", "0"))
+# Segunda consulta para confirmar una canción que aún no casa con el disco.
+CONFIRMAR = MIN_ENTRE_CONSULTAS
+# Margen tras el final de la letra (s) antes de quitarla: si la canción ya
+# acabó y no ha llegado el cambio de pista, mejor la ficha sin letra.
+FIN_LETRA = 20
 
 logging.getLogger("asyncio").setLevel(logging.CRITICAL)  # ruido de aiohttp
 
@@ -108,16 +123,27 @@ def leer_pista():
 
 
 def capturar_clip():
-    """CLIP segundos del MP3 en directo (bytes MP3 tal cual)."""
+    """CLIP segundos del MP3 en directo: (bytes MP3 tal cual, instante
+    monotónico en que se empezó a recibir, para sincronizar la letra)."""
     datos = bytearray()
     with urllib.request.urlopen(f"http://{ICECAST}{MOUNT}", timeout=10) as r:
-        fin = time.monotonic() + CLIP
+        t0 = time.monotonic()
+        fin = t0 + CLIP
         while time.monotonic() < fin:
             trozo = r.read(16384)
             if not trozo:
                 break
             datos += trozo
-    return bytes(datos)
+    return bytes(datos), t0
+
+
+def offset_de(resultado):
+    """Segundo de la canción en que empieza el trozo, según Shazam, o None."""
+    try:
+        off = float((resultado.get("matches") or [{}])[0].get("offset"))
+    except (TypeError, ValueError):
+        return None
+    return off if off >= 0 else None
 
 
 # Coletillas de reedición digital: "Love Over Gold (Remastered)", "Brothers In
@@ -266,10 +292,12 @@ class Sesion:
         self.candidatos = None
         self.canciones = []
         self.disco = None          # (id del grupo, datos, portada)
+        self.cuadra = False        # la última canción casó con el disco de la sesión
 
     def anadir(self, artista, titulo):
         """Mete una canción nueva y devuelve el disco elegido (o None)."""
         comunes = {}
+        self.cuadra = False
         if self.candidatos:
             grupos = {e["grupo"] for e in self.candidatos.values()}
             # Con muchos discos candidatos la consulta acotada sería enorme:
@@ -278,6 +306,7 @@ class Sesion:
             comunes = {k: v for k, v in self.candidatos.items() if k in ed}
         if comunes:
             self.candidatos = comunes
+            self.cuadra = True
         else:
             ediciones = discos_con(artista, titulo)
             if not ediciones:
@@ -296,13 +325,77 @@ class Sesion:
         return self.disco
 
 
-async def pintar_ficha(tema):
+class Pantalla:
+    """Lo que enseña la ficha: el tema y, si la hay y está confirmada, la
+    letra con su sincronía. La pinta pintar_ficha; animar() la repinta al
+    cambiar de línea."""
+
+    def __init__(self):
+        self.tema = None
+        self.letra = None          # {"lineas": [(s, texto)], "duracion": s}
+        self.sincro = None         # lrc.Sincro
+        self.confirmada = False
+        self.idx = None            # línea pintada (None = ficha sin letra)
+        self.cerrojo = asyncio.Lock()
+
+    def quitar_letra(self):
+        self.letra = self.sincro = None
+        self.confirmada = False
+
+    def linea(self):
+        """Línea que toca ahora, o None si no hay que enseñar letra."""
+        if not (self.letra and self.sincro and self.confirmada):
+            return None
+        pos = self.sincro.posicion()
+        lineas = self.letra["lineas"]
+        if pos > max(lineas[-1][0], self.letra["duracion"]) + FIN_LETRA:
+            return None
+        return lrc.indice(lineas, pos)
+
+
+pantalla = Pantalla()
+
+
+async def pintar_ficha(tema=..., forzar=True):
+    """Pinta la ficha. tema=... deja el tema actual. Sin forzar, solo si la
+    línea de la letra ha cambiado."""
+    if tema is not ...:
+        pantalla.tema = tema
     if not os.path.isdir(os.path.dirname(FICHA)):
         return
+    async with pantalla.cerrojo:
+        idx = pantalla.linea()
+        if not forzar and idx == pantalla.idx:
+            return
+        pantalla.idx = idx
+        lineas = pantalla.letra["lineas"] if idx is not None else None
+        try:
+            await asyncio.to_thread(ficha.pintar, pantalla.tema, FICHA, lineas, idx)
+        except Exception as e:  # una ficha rota no debe tumbar el reconocedor
+            log(f"AVISO: no pude pintar la ficha ({type(e).__name__}: {e}).")
+
+
+async def animar():
+    """Repinta la ficha cuando cambia la línea de la letra (o se acaba)."""
+    while True:
+        await asyncio.sleep(0.25)
+        if pantalla.letra or pantalla.idx is not None:
+            await pintar_ficha(forzar=False)
+
+
+def buscar_letra(tema, album_shazam):
     try:
-        await asyncio.to_thread(ficha.pintar, tema, FICHA)
-    except Exception as e:  # una ficha rota no debe tumbar el reconocedor
-        log(f"AVISO: no pude pintar la ficha ({type(e).__name__}: {e}).")
+        letra = lrc.buscar(tema["artista"], tema["cancion"],
+                           (tema.get("album"), album_shazam), titulo_para_buscar(tema["cancion"]))
+    except Exception as e:  # LRCLIB caído: ficha sin letra
+        log(f"AVISO: LRCLIB no responde ({type(e).__name__}: {e}).")
+        return None
+    if letra:
+        log(f"Letra: {len(letra['lineas'])} líneas sincronizadas (LRCLIB, «{letra['album']}», "
+            f"{int(letra['duracion'])} s).")
+    else:
+        log("Letra: no hay letra sincronizada.")
+    return letra
 
 
 def poner_titulo_icecast(texto):
@@ -327,6 +420,7 @@ async def main():
     fallos_seguidos = 0
     escribir_tema({})
     await pintar_ficha(None)
+    asyncio.create_task(animar())
     log(f"Reconocedor en marcha: {MOUNT}, cada {INTERVALO} s mientras suene.")
 
     while True:
@@ -340,6 +434,7 @@ async def main():
                 log("Sin emisión: borro el tema y la sesión.")
                 actual = {}
                 sesion.reiniciar()
+                pantalla.quitar_letra()
                 escribir_tema({})
                 await pintar_ficha(None)
             estado_previo = est.get("estado", "")
@@ -352,6 +447,12 @@ async def main():
         pista = leer_pista()
         if pista and pista != pista_vista:
             pista_vista = pista
+            # Acabó la canción: la letra fuera hasta reconocer la siguiente.
+            # Se guarda la letra: si era un falso cambio (pasaje muy
+            # bajo) y Shazam vuelve a dar la misma canción, reaparece.
+            if pantalla.sincro:
+                pantalla.sincro = None
+                await pintar_ficha()
             if pista[1] >= SILENCIO_NUEVO_DISCO and sesion.canciones:
                 log(f"Hueco de {int(pista[1])} s: posible disco nuevo, sesión nueva.")
                 sesion.reiniciar()
@@ -372,8 +473,9 @@ async def main():
         if sonando and ahora >= proxima:
             ultima_consulta = ahora
             try:
-                clip = await asyncio.to_thread(capturar_clip)
-                tema = interpretar(await shazam.recognize(clip))
+                clip, t0 = await asyncio.to_thread(capturar_clip)
+                resultado = await shazam.recognize(clip)
+                tema = interpretar(resultado)
             except Exception as e:  # red, Icecast sin mount, Shazam caído o 429
                 log(f"AVISO: fallo al reconocer ({type(e).__name__}: {e}); reintento en {ESPERA_ERROR} s.")
                 proxima = ahora + ESPERA_ERROR
@@ -386,7 +488,18 @@ async def main():
                     log("Shazam no reconoce lo que suena (se mantiene el tema anterior).")
             else:
                 fallos_seguidos = 0
-                if (tema["artista"], tema["cancion"]) != (actual.get("artista"), actual.get("cancion")):
+                offset = offset_de(resultado)
+                misma = (tema["artista"], tema["cancion"]) == (actual.get("artista"), actual.get("cancion"))
+                if misma and pantalla.letra and offset is not None:
+                    # Reajuste de la sincronía; y segunda vez seguida: confirmada.
+                    pantalla.sincro = lrc.Sincro(offset, t0, DESFASE_LETRA)
+                    if not pantalla.confirmada:
+                        pantalla.confirmada = True
+                        log("Letra: canción confirmada, sale la letra.")
+                    await pintar_ficha()
+                if not misma:
+                    album_shazam = tema["album"]
+                    pantalla.quitar_letra()
                     try:
                         disco = await asyncio.to_thread(sesion.anadir, tema["artista"], tema["cancion"])
                     except Exception as e:  # MusicBrainz caído: queda el álbum de Shazam
@@ -401,6 +514,15 @@ async def main():
                     tema["actualizado"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
                     actual = tema
                     escribir_tema(tema)
+                    letra = await asyncio.to_thread(buscar_letra, tema, album_shazam)
+                    if letra and offset is not None:
+                        pantalla.letra = letra
+                        pantalla.sincro = lrc.Sincro(offset, t0, DESFASE_LETRA)
+                        # Casa con el disco que ya sonaba (≥2 canciones): vale.
+                        # Si no, a confirmar con otra consulta enseguida.
+                        pantalla.confirmada = sesion.cuadra and len(sesion.canciones) >= 2
+                        if not pantalla.confirmada:
+                            proxima = min(proxima, time.monotonic() + CONFIRMAR)
                     await pintar_ficha(tema)
                     # Un solo texto libre (StreamTitle): el álbum va entre corchetes.
                     titulo = f"{tema['artista']} - {tema['cancion']}"
