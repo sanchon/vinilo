@@ -56,9 +56,12 @@ Pasa a *Emitiendo* en cuanto el nivel supera `VINILO_EMITIR_UMBRAL_DB`
 (−70 dB) **o** hay alguien escuchando, y vuelve a *Reposo* tras
 `VINILO_IDLE_MIN` (5 min) por debajo de ese umbral y sin oyentes. Mismo
 criterio que `vinilo-video`, que va de ~9% a 0%. Tras
-`VINILO_AUTOPAUSA_MIN` (**15 min** sin señal ni oyentes, contados desde que
-deja de sonar) se pone **en pausa él solo** (la misma bandera que el botón;
-petición de Hugo, 2026-11-08). De la pausa se sale con el panel o **abriendo
+`VINILO_AUTOPAUSA_MIN` (**15 min** contados desde que deja de sonar; si en
+ese momento hay alguien escuchando o viendo el canal, espera) se pone **en
+pausa él solo** (la misma bandera que el botón;
+petición de Hugo, 2026-11-08). Al contar oyentes descuenta a `vinilo-video`,
+que escucha el MP3 mientras el canal existe: la primera versión los contaba
+y el contador no empezaba hasta que se paraba el canal (~20 min reales). De la pausa se sale con el panel o **abriendo
 el canal** (Jellyfin o VLC, ver `canal.ts`).
 
 **Arranque rápido**: en reposo no espera a la medida de 15 s. La medida fina

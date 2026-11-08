@@ -341,6 +341,16 @@ hay_senal() {
 
 # Oyentes de los mounts de audio: mientras alguien escuche no se vuelve al
 # reposo, por muy callado que esté el disco.
+# Oyentes de verdad: descuenta a vinilo-video, que escucha el MP3 mientras el
+# canal de vídeo existe (si hay mount .ts, uno de los oyentes del MP3 es él).
+hay_oyentes_reales() {
+    total=$(wget -q -O - --timeout=4 "http://$ICECAST/status-json.xsl" 2>/dev/null \
+        | jq -r '[.icestats.source] | flatten
+                 | (map(.listeners // 0) | add // 0)
+                   - (if any(.[]; (.listenurl // "") | endswith("/vinilo.ts")) then 1 else 0 end)' 2>/dev/null)
+    [ -n "$total" ] && [ "$total" -gt 0 ] 2>/dev/null
+}
+
 hay_oyentes() {
     total=$(wget -q -O - --timeout=4 "http://$ICECAST/status-json.xsl" 2>/dev/null \
         | jq -r '[.icestats.source] | flatten | map(.listeners // 0) | add // 0' 2>/dev/null)
@@ -406,7 +416,10 @@ while :; do
     # 5) Decidir el modo según la señal y quién esté escuchando.
     if hay_senal || hay_oyentes || [ -f "$FORZAR" ]; then
         silencio_desde=0
-        sin_senal_desde=0
+        # El contador de la pausa automática solo se reinicia con música (o
+        # con una petición de emisión): vinilo-video escucha el MP3 mientras
+        # el canal está abierto y, contando oyentes, nunca empezaba a contar.
+        if hay_senal || [ -f "$FORZAR" ]; then sin_senal_desde=0; fi
         if [ "$modo" != completo ]; then
             if [ -f "$FORZAR" ]; then
                 log_cambio "Emisión pedida desde el panel: arrancando."
@@ -429,12 +442,13 @@ while :; do
         fi
     fi
 
-    # 6) Pausa automática tras AUTOPAUSA_MIN sin señal ni oyentes (el reposo
-    # llega antes, a los IDLE_MIN). Es la misma bandera que el botón.
+    # 6) Pausa automática a los AUTOPAUSA_MIN de dejar de sonar (el reposo
+    # llega antes, a los IDLE_MIN). Es la misma bandera que el botón. Si al
+    # cumplirse hay alguien escuchando o viendo el canal, se espera.
     if [ "$AUTOPAUSA_MIN" -gt 0 ]; then
         if [ "$sin_senal_desde" -eq 0 ]; then
-            hay_senal || hay_oyentes || sin_senal_desde="$(date +%s)"
-        elif [ $(( $(date +%s) - sin_senal_desde )) -ge $((AUTOPAUSA_MIN * 60)) ]; then
+            hay_senal || sin_senal_desde="$(date +%s)"
+        elif [ $(( $(date +%s) - sin_senal_desde )) -ge $((AUTOPAUSA_MIN * 60)) ] && ! hay_oyentes_reales; then
             log_cambio "Sin señal desde hace ${AUTOPAUSA_MIN} min: me pongo en pausa (se reanuda desde el panel o abriendo el canal)."
             : > "$PAUSA" 2>/dev/null || true
             sin_senal_desde=0
