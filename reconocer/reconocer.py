@@ -367,6 +367,7 @@ class Sesion:
         listas = listas_de(rgid)
         oidas = [clave(c) for c in self.canciones]
         votos = []                       # (vinilo, siguiente, actual)
+        vinilo_encaja = False
         for rel, datos in self.candidatos.items():
             pistas = listas.get(rel) if datos["grupo"] == rgid else None
             if not pistas:
@@ -377,9 +378,15 @@ class Sesion:
                 i = next((j for j in range(i + 1, len(claves)) if claves[j] == k), None)
                 if i is None:
                     break
-            if i is not None and i + 1 < len(pistas):
+            if i is None:
+                continue
+            vinilo_encaja = vinilo_encaja or datos["vinilo"]
+            if i + 1 < len(pistas):
                 votos.append((datos["vinilo"], pistas[i + 1], pistas[i]))
-        if any(v[0] for v in votos):
+        # Si un vinilo encaja, manda el vinilo; y si en él no hay siguiente,
+        # se acabó el disco: los extras del CD no suenan en el plato (pasó
+        # con la última de la cara B: anticipó un extra del CD).
+        if vinilo_encaja:
             votos = [v for v in votos if v[0]]
         if not votos:
             return None

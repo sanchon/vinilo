@@ -478,8 +478,11 @@ qué disco y qué canción suenan:
     del disco elegido (MusicBrainz `release?release-group=…&inc=recordings`,
     una petición por disco, en caché). Valen las ediciones que tienen las canciones de la
     sesión **en el orden en que han sonado**; se vota la siguiente entre
-    ellas (solo las de vinilo, si las hay: dan la cara, A/B). Se prevé tras
-    cada canción y su letra queda en caché.
+    ellas (solo las de vinilo, si las hay: dan la cara, A/B). Si un vinilo
+    encaja pero no tiene siguiente, es el final del disco y no se anticipa:
+    la primera vez, tras la última de la cara B, anticipó un extra del CD
+    con los chasquidos del surco final. Se prevé tras cada canción y su
+    letra queda en caché.
   - **Ya con una canción**, aunque el disco sea una deducción (podría ser un
     recopilatorio): decisión de Hugo, «no perdemos nada»; si falla, Shazam
     corrige a los ~20 s.
