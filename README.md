@@ -173,8 +173,9 @@ La entrada **Vinilo** del grupo *Aplicaciones* (definida en
 
 `emision`: `Activa` (emitiendo), `En reposo` (solo midiendo), `Parada`.
 En la misma carpeta escriben también `vinilo-pista` (el capturador: último
-cambio de pista) y `vinilo-tema.json` (el reconocedor: lo que suena); ver
-«Reconocimiento».
+cambio de pista), `vinilo-silencio` (el capturador: existe mientras dura un
+silencio de ≥45 s; ver «Canal en Jellyfin») y `vinilo-tema.json` (el
+reconocedor: lo que suena); ver «Reconocimiento».
 
 El JSON va a `/opt/dockerapps/homepage-status/`, que ya sirve el contenedor
 `homepage-status`. Los estados combinan las dos señales — si el aparato está
@@ -259,6 +260,18 @@ ningún canal, aunque esté en la pestaña Canales). Por eso hay dos piezas más
   lo que pasa al abrir el canal en Jellyfin con el plato parado o en pausa.
   Sin música, la guía no pasa a «Sonando»: se queda en «Plato parado».
 
+  **Silencio largo**: el capturador (`detectar_pistas`, la misma medida de
+  0,5 s) crea `vinilo-silencio` tras **45 s** seguidos por debajo de −42 dB y
+  lo borra al volver la música (o al arrancar). Mientras exista, la guía dice
+  «Plato parado» aunque el canal siga abierto; antes se quedaba con la última
+  canción 5 min, o indefinidamente si alguien veía el canal (petición de Hugo,
+  2026-11-08). Ojo: el surco final (~−51 dB) supera el umbral de arranque
+  (−70) y cuenta como «señal»; por eso con silencio largo nunca se vuelve a
+  «Sonando», o la guía oscilaría. Probado con audio sintético (aviso a los
+  45 s; ninguno con el umbral a 60) y en real (aviso 45 s después de arrancar
+  sin señal). El panel y la ficha siguen con la última canción hasta que el
+  canal se para.
+
   El nivel lo lee del `vinilo.json` que escribe el capturador (montado en solo
   lectura), y los oyentes del `status-json.xsl` de Icecast.
 - **La guía (XMLTV) con el estado del plato**, desde 2026-11-07. La escribe
@@ -270,6 +283,7 @@ ningún canal, aunque esté en la pestaña Canales). Por eso hay dos piezas más
   |---|---|
   | Arranca el canal (hay señal) | **♪ Sonando un disco**, imagen `sonando.png`; en cuanto hay canción reconocida, **♪ Canción — Artista** (ver «Reconocimiento») |
   | Se para (5 min sin señal ni oyentes), o arranca el contenedor sin señal | **Plato parado**, imagen `parado.png` (en gris) |
+  | **45 s de silencio** con el canal aún abierto (fin de cara, plato parado, alguien viéndolo) | **Plato parado**; vuelve a la canción al volver la música |
 
   Tras escribirla **borra la copia que Jellyfin guarda en
   `cache/xmltv/<id>.xml`** (si no, Jellyfin la reutiliza y no relee la guía:

@@ -41,6 +41,11 @@ SONDEO="${VINILO_VIDEO_SONDEO_SEG:-2}"
 # CANAL_SEG segundos; a partir de ahí lo mantiene vivo quien lo esté viendo.
 CANAL="${VINILO_CANAL:-/control/canal}"
 CANAL_SEG=90
+# Lo crea el capturador tras 45 s seguidos de silencio (fin de cara, plato
+# parado) y lo borra al volver la música: la guía pasa a «Plato parado»
+# aunque el canal siga abierto. Sin esto, la última canción se quedaba en la
+# guía 5 min, o indefinidamente si alguien veía el canal.
+SILENCIO="${VINILO_SILENCIO:-/estado/vinilo-silencio}"
 
 # --- Guía de Jellyfin ------------------------------------------------------
 # La guía (XMLTV) dice si el plato está girando: al arrancar o parar el
@@ -277,8 +282,15 @@ while :; do
         fi
         # Solo con música: abierto desde Jellyfin sin disco, la guía sigue
         # diciendo lo que había («Plato parado»).
-        [ -n "$pid" ] && hay_senal && marcar_guia sonando
+        # El surco final (~-51 dB) cuenta como señal para el arranque (-70):
+        # con silencio largo no se vuelve a «Sonando» o la guía oscilaría.
+        if [ -n "$pid" ] && [ -f "$SILENCIO" ]; then
+            marcar_guia parado
+        elif [ -n "$pid" ] && hay_senal; then
+            marcar_guia sonando
+        fi
     elif [ -n "$pid" ]; then
+        [ -f "$SILENCIO" ] && marcar_guia parado
         # Sin señal y emitiendo: cortar solo si nadie está viendo el canal.
         if [ "$(oyentes)" != "0" ]; then
             silencio_desde=0

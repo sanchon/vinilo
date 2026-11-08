@@ -70,6 +70,11 @@ PISTA_DB="${VINILO_PISTA_DB:--42}"
 PISTA_SALIDA_DB="${VINILO_PISTA_SALIDA_DB:--38}"
 PISTA_VENTANAS="${VINILO_PISTA_VENTANAS:-3}"
 PISTA="${VINILO_PISTA:-/estado/vinilo-pista}"
+# Silencio largo (fin de cara, plato parado con el canal aún abierto): tras
+# SILENCIO_LARGO_SEG seguidos en hueco se crea este fichero y se borra al
+# volver la música. vinilo-video pone entonces la guía en «Plato parado».
+SILENCIO="${VINILO_SILENCIO:-/estado/vinilo-silencio}"
+SILENCIO_LARGO_SEG="${VINILO_SILENCIO_LARGO_SEG:-45}"
 # Minutos sin señal (y sin oyentes) tras los que el capturador se pone en
 # pausa él solo, como el botón del panel: suelta la tarjeta y no gasta nada.
 # Se reanuda desde el panel o abriendo el canal en Jellyfin (canal.ts).
@@ -174,7 +179,12 @@ procesar_niveles() {
                 fi
                 nivel="$(awk -v v="$v" 'BEGIN{printf "%.1f dB", v+0}')"
                 escribir_estado "$estado" "$nivel" "$emision"
+                rm -f "$SILENCIO" 2>/dev/null
                 echo "señal ($nivel)"
+                continue ;;
+            "silencio largo")
+                [ "$estado_activo" = si ] && date +%s > "$SILENCIO"
+                echo "silencio largo (${SILENCIO_LARGO_SEG} s en hueco)"
                 continue ;;
             "pista nueva "*)
                 # De detectar_pistas: vuelve la música tras un hueco de <dur>
@@ -183,6 +193,7 @@ procesar_niveles() {
                 if [ "$estado_activo" = si ]; then
                     printf '%s %s\n' "$(date +%s)" "$dur" > "$PISTA.tmp" && mv -f "$PISTA.tmp" "$PISTA"
                 fi
+                rm -f "$SILENCIO" 2>/dev/null
                 echo "pista nueva (hueco de ${dur} s)"
                 continue ;;
             *) printf '%s\n' "$linea"; continue ;;
@@ -215,7 +226,7 @@ procesar_niveles() {
 # UMBRAL_EMITIR tras al menos 10 s por debajo: en reposo, la medida de 15 s
 # tardaba hasta 15 s en enterarse de que había vuelto la música.
 detectar_pistas() {
-    awk -v lim="$PISTA_DB" -v sal="$PISTA_SALIDA_DB" -v n="$PISTA_VENTANAS" -v emi="$UMBRAL_EMITIR" '
+    awk -v lim="$PISTA_DB" -v sal="$PISTA_SALIDA_DB" -v n="$PISTA_VENTANAS" -v emi="$UMBRAL_EMITIR" -v largo="$((SILENCIO_LARGO_SEG * 2))" '
     BEGIN { callado = 20 }   # al arrancar cuenta como "venía de silencio"
     /lavfi\.astats\.1\.RMS_level=/ {
         v = $0; sub(/.*RMS_level=/, "", v)
@@ -226,8 +237,10 @@ detectar_pistas() {
             if (alto == 4 && callado >= 20) { printf "senal alta %.1f\n", v; fflush() }
             if (alto >= 4) callado = 0
         } else { alto = 0; callado++ }
-        if (v < lim) bajo++
-        else if (v > sal) {
+        if (v < lim) {
+            bajo++
+            if (bajo == largo) { print "silencio largo"; fflush() }
+        } else if (v > sal) {
             if (bajo >= n) { printf "pista nueva %.1f\n", bajo * 0.5; fflush() }
             bajo = 0
         }
@@ -338,6 +351,9 @@ trap 'kill 0' INT TERM
 
 silencio_desde=0
 sin_senal_desde=0
+# Un silencio largo de antes de arrancar no vale: el awk empieza de cero y no
+# borraría el fichero al volver la música si no ve antes un hueco.
+rm -f "$SILENCIO" 2>/dev/null
 
 while :; do
     # 1) ¿Está el aparato?
