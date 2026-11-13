@@ -9,6 +9,7 @@ derecha. Sin tema, el plato con «♪ Sonando». Con letra sincronizada
 suena resaltada; se repinta en cada línea.
 """
 import io
+import time
 import os
 import urllib.request
 
@@ -74,7 +75,13 @@ def _fondo(tema):
     es lo caro: con letra se repinta en cada línea, así que se guarda la
     última."""
     clave = tema.get("portada", "")
-    if _cache_fondo.get("clave") != clave:
+    # Una descarga fallida no se queda en la caché para siempre: todo un
+    # disco comparte portada y se quedó sin ella por un corte de red
+    # (2026-11-13). Se reintenta, como mucho una vez por minuto (con letra se
+    # repinta en cada línea).
+    reintentar = (clave and _cache_fondo.get("portada") is None
+                  and time.monotonic() >= _cache_fondo.get("reintento", 0))
+    if _cache_fondo.get("clave") != clave or reintentar:
         portada = None
         if clave:
             try:
@@ -87,7 +94,8 @@ def _fondo(tema):
         else:
             lienzo = Image.new("RGB", (ANCHO, ALTO), (18, 18, 24))
         _cache_fondo.clear()
-        _cache_fondo.update(clave=clave, lienzo=lienzo, portada=portada, lados={})
+        _cache_fondo.update(clave=clave, lienzo=lienzo, portada=portada, lados={},
+                            reintento=time.monotonic() + 60)
     return _cache_fondo["lienzo"].copy(), _cache_fondo["portada"]
 
 

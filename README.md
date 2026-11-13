@@ -526,7 +526,12 @@ qué disco y qué canción suenan:
     canción nueva, el cambio de pista que llega a la vez no anticipa la de
     después; y la misma canción dada dos veces seguidas (tras una
     anticipación fallida) no se repite en la sesión, que dejaba de casar con
-    el orden de las ediciones y no preveía nada.
+    el orden de las ediciones y no preveía nada. Los títulos se comparan sin
+    apóstrofos: MusicBrainz pone `I’ve` y Shazam `I've`, y una anticipación
+    acertada se dio por fallida.
+- **Portada que no baja**: la ficha reintenta como mucho una vez por minuto;
+  antes el fallo quedaba en caché y, como todo el disco comparte portada, se
+  quedó sin ella (corte de red, 2026-11-13).
   - Probado contra MusicBrainz con *El grito del tiempo* (2026-11-08): A3,
     A4 → A5; A5, A6 → B1 con cambio de cara; con una sola canción también
     acierta (*Tu sonrisa* → *Señales en el cielo*, A6 → B1); fuera de

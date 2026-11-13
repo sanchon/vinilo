@@ -32,7 +32,10 @@ _cache = {}          # (artista, cancion) -> letra o None (también los fallos d
 
 
 def normalizar(t):
-    t = unicodedata.normalize("NFKD", t or "").encode("ascii", "ignore").decode().lower()
+    # Apóstrofos fuera, rectos o tipográficos: «I’ve» quedaba «ive» y «I've»,
+    # «i ve», y una anticipación acertada se daba por fallida.
+    t = re.sub(r"['’‘`´]", "", t or "")
+    t = unicodedata.normalize("NFKD", t).encode("ascii", "ignore").decode().lower()
     t = re.sub(r"\s*[\(\[].*?[\)\]]", "", t)          # (Remastered), [Live]...
     return re.sub(r"[^a-z0-9]+", " ", t).strip()
 
