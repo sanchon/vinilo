@@ -3,11 +3,11 @@
 http://servidor.lan:8000/vinilo.mp3
 #EXTINF:-1 tvg-logo="http://servidor.lan:8010/img/logo.png",Vinilo (tocadiscos) · FLAC sin pérdida
 http://servidor.lan:8000/vinilo.flac
-#EXTINF:-1 tvg-logo="http://servidor.lan:8010/img/logo.png",Vinilo (tocadiscos) · sin pops, MP3 320
+#EXTINF:-1 tvg-logo="http://servidor.lan:8010/img/logo-limpio.png",Vinilo (tocadiscos) · sin pops, MP3 320
 http://servidor.lan:8000/vinilo-limpio.mp3
-#EXTINF:-1 tvg-logo="http://servidor.lan:8010/img/logo.png",Vinilo (tocadiscos) · sin pops, FLAC
+#EXTINF:-1 tvg-logo="http://servidor.lan:8010/img/logo-limpio.png",Vinilo (tocadiscos) · sin pops, FLAC
 http://servidor.lan:8000/vinilo-limpio.flac
 #EXTINF:-1 tvg-logo="http://servidor.lan:8010/img/logo.png",Vinilo (tocadiscos) · con portada (vídeo)
 http://servidor.lan:8010/canal.ts
-#EXTINF:-1 tvg-logo="http://servidor.lan:8010/img/logo.png",Vinilo (tocadiscos) · sin pops, con portada (vídeo)
+#EXTINF:-1 tvg-logo="http://servidor.lan:8010/img/logo-limpio.png",Vinilo (tocadiscos) · sin pops, con portada (vídeo)
 http://servidor.lan:8010/canal-limpio.ts

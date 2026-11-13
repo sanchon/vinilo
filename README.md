@@ -223,12 +223,19 @@ emite (`asetnsamples` + `astats` + `ametadata`), una medida por cada bloque de
 
 `vinilo.m3u` registra el tocadiscos como **dos canales** de **Live TV**, para
 que salga en las apps de Jellyfin que ya hay en las teles sin teclear URLs:
-*Vinilo (tocadiscos)*, con el audio original (`canal.ts` → `/vinilo.ts`), y
-*Vinilo sin pops (tocadiscos)*, con el limpio (`canal-limpio.ts`, copia del
+*Vinilo (original)*, con el audio original (`canal.ts` → `/vinilo.ts`), y
+*Vinilo (sin pops)*, con el limpio (`canal-limpio.ts`, copia del
 mismo CGI hecha en el Dockerfile → `/vinilo-limpio.ts`). Los dos los emite el
 mismo ffmpeg de `vinilo-video` (la imagen escalada una vez y codificada dos,
 ~8 % de un core más): arrancan, se paran y salen en la guía juntos, con los
-mismos programas. Sin `VINILO_FUENTE_LIMPIO`, solo el original.
+mismos programas. Sin `VINILO_FUENTE_LIMPIO`, solo el original. Para
+distinguirlos en la tele (pedido de Hugo): nombres *Vinilo (original)* y
+*Vinilo (sin pops)*, números 1 y 2 (`tvg-chno`), logo propio
+(`img/logo-limpio.png`, el de siempre con una franja «SIN POPS») y el sello
+`img/sello-limpio.png` superpuesto en la esquina del vídeo del canal limpio.
+Los dos PNG se generaron con Pillow (DejaVu Sans Bold) en la imagen de
+`vinilo-reconocer`, que es la que tiene fuentes; el ffmpeg de `vinilo-local`
+no las tiene (por eso el sello es una imagen y no `drawtext`).
 
 Live TV espera **vídeo**: un canal de solo audio se ve como pantalla negra y,
 peor, **no aparece en la pestaña Guía si no hay EPG** (parece que no hay

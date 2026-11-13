@@ -1,5 +1,5 @@
 #EXTM3U
-#EXTINF:-1 tvg-id="vinilo" tvg-name="Vinilo" tvg-logo="http://vinilo-control:8010/img/logo.png" group-title="Casa",Vinilo (tocadiscos)
+#EXTINF:-1 tvg-id="vinilo" tvg-chno="1" tvg-name="Vinilo (original)" tvg-logo="http://vinilo-control:8010/img/logo.png" group-title="Casa",Vinilo (original)
 http://vinilo-control:8010/canal.ts
-#EXTINF:-1 tvg-id="vinilo-limpio" tvg-name="Vinilo sin pops" tvg-logo="http://vinilo-control:8010/img/logo.png" group-title="Casa",Vinilo sin pops (tocadiscos)
+#EXTINF:-1 tvg-id="vinilo-limpio" tvg-chno="2" tvg-name="Vinilo (sin pops)" tvg-logo="http://vinilo-control:8010/img/logo-limpio.png" group-title="Casa",Vinilo (sin pops)
 http://vinilo-control:8010/canal-limpio.ts

@@ -31,6 +31,9 @@ MOUNT_TS="${VINILO_MOUNT_TS:-/vinilo.ts}"
 # la guía van juntos. Sin VINILO_FUENTE_LIMPIO, solo el original.
 FUENTE_LIMPIO="${VINILO_FUENTE_LIMPIO:-}"
 MOUNT_TS_LIMPIO="${VINILO_MOUNT_TS_LIMPIO:-/vinilo-limpio.ts}"
+# Sello «SIN POPS» en la esquina del vídeo del canal limpio: en la tele los
+# dos canales llevan la misma ficha y había que poder distinguirlos.
+SELLO="${VINILO_SELLO_LIMPIO:-/www/img/sello-limpio.png}"
 ESTADO_JSON="${VINILO_ESTADO_JSON:-/estado/vinilo.json}"
 FPS="${VINILO_FPS:-2}"
 ESPERA="${VINILO_ESPERA_SEG:-10}"
@@ -154,7 +157,7 @@ emitir() {
         ffmpeg -hide_banner -loglevel warning -nostdin \
             -re -f image2 -loop 1 -framerate "$FPS" -i "$img" \
             -i "$FUENTE" -i "$FUENTE_LIMPIO" \
-            -filter_complex "[0:v]$vf,split=2[v1][v2]" \
+            -filter_complex "[0:v]$vf,split=2[v1][vb];movie=$SELLO[s];[vb][s]overlay=W-w-32:32,format=yuv420p[v2]" \
             -map "[v1]" -map 1:a $x264 -c:a copy -shortest \
                 -f mpegts -content_type video/mp2t \
                 -password "$ICECAST_SOURCE_PASSWORD" \
@@ -191,8 +194,9 @@ escribir_guia() {
         portada=$(jq -r '.portada // ""' "$TEMA_JSON" 2>/dev/null || true)
     fi
     # Canales: id|nombre, separados por ";" (los mismos programas en todos).
-    canales="vinilo|Vinilo (tocadiscos)"
-    [ -n "$FUENTE_LIMPIO" ] && canales="$canales;vinilo-limpio|Vinilo sin pops (tocadiscos)"
+    # Canales: id|nombre|logo (los nombres, como en vinilo.m3u).
+    canales="vinilo|Vinilo (original)|logo.png"
+    [ -n "$FUENTE_LIMPIO" ] && canales="$canales;vinilo-limpio|Vinilo (sin pops)|logo-limpio.png"
     CANCION="$cancion" ALBUM="$album" ARTISTA="$artista" ANO="$ano" PORTADA="$portada" \
     TZ=UTC awk -v estado="$1" -v img="$IMG" -v anos="$GUIA_ANOS" -v canales="$canales" '
     function ts(t) { return strftime("%Y%m%d%H%M%S +0000", t) }
@@ -210,7 +214,7 @@ escribir_guia() {
         for (c = 1; c <= nc; c++) {
             split(cs[c], par, "|")
             printf "  <channel id=\"%s\">\n    <display-name>%s</display-name>\n", par[1], par[2]
-            printf "    <icon src=\"%s/logo.png\" />\n  </channel>\n", img
+            printf "    <icon src=\"%s/%s\" />\n  </channel>\n", img, par[3]
         }
         for (c = 1; c <= nc; c++) {
         split(cs[c], par, "|"); canal = par[1]
