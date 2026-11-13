@@ -542,6 +542,14 @@ qué disco y qué canción suenan:
     preguntar a Shazam a los 20 s (haya letra o no) y, hasta confirmarla, no
     se prevé ni anticipa nada a partir de ella. Si la siguiente es del disco
     guardado, se recupera («… es del disco de antes: se recupera»).
+- **Letra con la sincronía de otra versión** (2026-11-13): LRCLIB copia el
+  mismo LRC (mismas marcas) a otras versiones; el de «A Case of You» de
+  estudio (296 s) está en las de *Live in Paris* (424 s, intro de piano más
+  larga) y salía muy desfasado. Entre las entradas con ese LRC, es de la
+  versión en la que la última línea cae más cerca del final sin pasarse; si
+  la que suena dura >20 s distinto, se busca otro LRC de su duración (lo hay
+  para «Just the Way You Are») y, si no, esa letra va por páginas («con la
+  sincronía de otra versión: por páginas»). `letra.copiada()`.
 - **Portada que no baja**: la ficha reintenta como mucho una vez por minuto;
   antes el fallo quedaba en caché y, como todo el disco comparte portada, se
   quedó sin ella (corte de red, 2026-11-13).

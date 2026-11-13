@@ -80,6 +80,28 @@ def elegir(resultados, artista, albumes, campo="syncedLyrics"):
     return max(buenos, key=lambda r: (normalizar(r.get("albumName")) in albumes, votos(r)))
 
 
+def copiada(elegido, resultados):
+    """La letra sincronizada es de otra versión de la canción. En LRCLIB se
+    copia la misma (mismas marcas de tiempo) a otras versiones: la de «A
+    Case of You» de estudio (296 s, última línea en el 262) está también en
+    las de «Live in Paris» (424 s), con su larga intro de piano, y salía
+    desfasada. Entre las entradas con ese mismo LRC, es de la versión en la
+    que la última línea cae más cerca del final sin pasarse; si la que suena
+    dura más de 20 s distinto, la sincronía no vale."""
+    texto = elegido["syncedLyrics"].strip()
+    lineas = parsear_lrc(texto)
+    if not lineas:
+        return False
+    ultima = max(s for s, t in lineas if t.strip()) if any(t.strip() for _, t in lineas) else lineas[-1][0]
+    durs = {r.get("duration") or 0 for r in resultados
+            if (r.get("syncedLyrics") or "").strip() == texto} - {0}
+    encajan = [d for d in durs if d >= ultima]
+    if len(durs) < 2 or not encajan:
+        return False
+    propia = min(encajan, key=lambda d: d - ultima)
+    return abs((elegido.get("duration") or 0) - propia) > 20
+
+
 # Letra sin sincronizar: se reparte entre estos tantos por uno de la
 # canción (la intro y el final suelen ser instrumentales) y se enseña por
 # páginas, sin resaltar ninguna línea.
@@ -112,9 +134,25 @@ def buscar(artista, cancion, albumes=(), titulo_corto=None):
             break
     letra = None
     elegido = elegir(todos, artista, albumes)
+    # Si su sincronía es de otra versión, otro LRC distinto que sí sea de
+    # esta duración (±20 s); si no lo hay, la copiada, por páginas.
+    if elegido and copiada(elegido, todos):
+        dur = elegido.get("duration") or 0
+        otros = [r for r in todos if (r.get("syncedLyrics") or "").strip()
+                 and r["syncedLyrics"].strip() != elegido["syncedLyrics"].strip()
+                 and abs((r.get("duration") or 0) - dur) <= 20]
+        alternativo = elegir(otros, artista, albumes)
+        if alternativo and not copiada(alternativo, todos):
+            elegido = alternativo
     if elegido:
         lineas = parsear_lrc(elegido["syncedLyrics"])
-        if len(lineas) >= 3:
+        if len(lineas) >= 3 and copiada(elegido, todos):
+            # Sincronía de otra versión: por páginas, sin resaltar línea.
+            lineas = repartir("\n".join(t for _, t in lineas), elegido.get("duration") or 0)
+            letra = {"lineas": lineas, "duracion": elegido.get("duration") or DURACION_SUPUESTA,
+                     "album": elegido.get("albumName") or "", "sincronizada": False,
+                     "copiada": True}
+        elif len(lineas) >= 3:
             letra = {"lineas": lineas, "duracion": elegido.get("duration") or 0,
                      "album": elegido.get("albumName") or "", "sincronizada": True}
     if not letra:

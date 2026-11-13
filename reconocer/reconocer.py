@@ -570,7 +570,9 @@ def buscar_letra(tema, album_shazam):
         log(f"AVISO: LRCLIB no responde ({type(e).__name__}: {e}).")
         return None
     if letra:
-        tipo = "sincronizadas" if letra["sincronizada"] else "SIN sincronizar, por páginas"
+        tipo = ("sincronizadas" if letra["sincronizada"] else
+                "con la sincronía de otra versión: por páginas" if letra.get("copiada") else
+                "SIN sincronizar, por páginas")
         log(f"Letra: {len(letra['lineas'])} líneas {tipo} (LRCLIB, «{letra['album']}», "
             f"{int(letra['duracion'])} s).")
     else:
