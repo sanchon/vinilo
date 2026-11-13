@@ -88,7 +88,7 @@ esas, la URL directa de la LAN, que sigue abierta sin login.
 
 | Dispositivo | Cómo |
 |---|---|
-| Navegador (dentro o fuera de casa) | `https://tocadiscos.example.org` (login de Authelia) |
+| Navegador (dentro o fuera de casa) | `https://tocadiscos.example.org` (login de Authelia): en el panel, *Escuchar* → original o sin pops, MP3 o FLAC (el FLAC, en Ogg, puede no sonar en Safari/iPad) |
 | PC, tablet, móvil en la LAN | `http://servidor.lan:8000/vinilo.mp3` (sin login) |
 | Cualquiera con VLC | Medio → Abrir ubicación de red → la URL de la LAN |
 | Sin pérdida (VLC, navegador) | `http://servidor.lan:8000/vinilo.flac` (Ogg FLAC, solo LAN) |

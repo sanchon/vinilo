@@ -10,6 +10,18 @@ FORZAR="${VINILO_FORZAR:-/control/forzar}"
 ESTADO="${VINILO_ESTADO_JSON:-/estado/vinilo.json}"
 TEMA="${VINILO_TEMA_JSON:-/estado/vinilo-tema.json}"
 STREAM="${VINILO_STREAM_URL:-/vinilo.mp3}"
+# Qué escuchar (2026-11-13): canal original o sin pops, en MP3 o FLAC. Solo
+# estos cuatro (lista cerrada: el parámetro viene de la URL). Todos cuelgan
+# de la misma base que STREAM; por Traefik todo lo que no es / ni /control va
+# a Icecast.
+BASE="${STREAM%/*}"
+fuente="vinilo.mp3"
+case "${QUERY_STRING:-}" in
+    *fuente=vinilo.flac*)        fuente="vinilo.flac" ;;
+    *fuente=vinilo-limpio.mp3*)  fuente="vinilo-limpio.mp3" ;;
+    *fuente=vinilo-limpio.flac*) fuente="vinilo-limpio.flac" ;;
+esac
+STREAM="$BASE/$fuente"
 
 # Tras parar/arrancar, redirección a la URL sin la acción (Location "?": misma
 # ruta, query vacía). Sin esto, la página se quedaba en ?accion=parar y su
@@ -124,7 +136,12 @@ cat <<HTML
   .cancion { font-size:1.15rem; font-weight:600; }
   .artista { color:#c9c9d2; }
   .album { color:#8a8a95; font-size:.85rem; }
-  .link { display:block; text-align:center; color:#8a8a95; text-decoration:none; font-size:.85rem; padding:8px; }
+  .elige { margin:18px 0 8px; color:#8a8a95; font-size:.85rem; text-transform:uppercase; letter-spacing:.08em; }
+  .fuentes { display:grid; grid-template-columns:auto 1fr 1fr; gap:8px; align-items:center; }
+  .fuentes span { color:#c9c9d2; font-size:.95rem; padding-right:6px; }
+  .fuentes a { text-align:center; text-decoration:none; padding:12px; border-radius:10px; font-weight:600;
+               background:#1d2a33; color:#7dd3fc; border:1px solid #2b4352; }
+  .nota { color:#6b6b75; font-size:.75rem; margin:10px 0 0; }
 </style>
 </head>
 <body>
@@ -135,7 +152,16 @@ cat <<HTML
     <p class="datos">Nivel $nivel · Emisión: $emision</p>
     $tema
     $boton
-    <a class="link" href="?accion=escuchar">Escuchar &rarr;</a>
+    <p class="elige">Escuchar</p>
+    <div class="fuentes">
+      <span>Original</span>
+      <a href="?accion=escuchar&amp;fuente=vinilo.mp3">MP3</a>
+      <a href="?accion=escuchar&amp;fuente=vinilo.flac">FLAC</a>
+      <span>Sin pops</span>
+      <a href="?accion=escuchar&amp;fuente=vinilo-limpio.mp3">MP3</a>
+      <a href="?accion=escuchar&amp;fuente=vinilo-limpio.flac">FLAC</a>
+    </div>
+    <p class="nota">MP3 320 kbps suena en todo. FLAC (sin pérdida, en Ogg) puede no sonar en Safari / iPad.</p>
   </div>
 </body>
 </html>
