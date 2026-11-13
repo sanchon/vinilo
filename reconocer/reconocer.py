@@ -374,19 +374,24 @@ class Sesion:
         """guardar: hueco largo (dar la vuelta o cambiar de disco). Se guarda
         la sesión por si la siguiente canción es la cara B del mismo disco."""
         if guardar and self.__dict__.get("canciones"):
-            self.anterior = (self.candidatos, self.canciones, self.disco)
+            self.guardar()
         elif not guardar:
-            self.anterior = None
+            # Sesiones guardadas, la más reciente primero. Varias: un falso
+            # positivo de Shazam seguido de dar la vuelta guardaba el falso
+            # y pisaba el disco bueno.
+            self.anteriores = []
         self.candidatos = None
         self.canciones = []
         self.disco = None          # (id del grupo, datos, portada)
         self.cuadra = False        # la última canción casó con el disco de la sesión
 
+    def guardar(self):
+        self.anteriores = [(self.candidatos, self.canciones, self.disco)] + self.anteriores[:2]
+
     def restaurar(self):
         """La canción tras el hueco era la anticipada: mismo disco."""
-        if self.anterior:
-            self.candidatos, self.canciones, self.disco = self.anterior
-            self.anterior = None
+        if self.anteriores:
+            self.candidatos, self.canciones, self.disco = self.anteriores.pop(0)
 
     def siguiente(self):
         """La canción que viene detrás de la última, según las ediciones del
@@ -443,25 +448,30 @@ class Sesion:
             # orden de ninguna edición y no se preveía la siguiente.
             self.cuadra = True
             return self.disco
-        if not self.candidatos and self.anterior:
-            # Tras dar la vuelta sin anticipar: si la canción está en el disco
-            # de antes, es su otra cara. Si no, buscando entre todos ganaba un
-            # recopilatorio («The Look of Love» de Diana Krall, 2016, en vez
-            # de «Live in Paris»).
-            cand, canciones, disco = self.anterior
-            ed = discos_con(artista, titulo, {e["grupo"] for e in cand.values()})
-            comunes = {k: {**v, "posiciones": v["posiciones"] + ed[k]["posiciones"]}
-                       for k, v in cand.items() if k in ed}
-            if comunes:
-                log(f"«{titulo}» es del disco de antes: otra cara.")
-                self.canciones, self.disco, self.anterior = canciones, disco, None
-        elif self.candidatos:
-            grupos = {e["grupo"] for e in self.candidatos.values()}
+        def cruzar(cand):
+            grupos = {e["grupo"] for e in cand.values()}
             # Con muchos discos candidatos la consulta acotada sería enorme:
             # entonces, búsqueda general (que se cruza igual).
             ed = discos_con(artista, titulo, grupos if len(grupos) <= 60 else None)
-            comunes = {k: {**v, "posiciones": v["posiciones"] + ed[k]["posiciones"]}
-                       for k, v in self.candidatos.items() if k in ed}
+            return {k: {**v, "posiciones": v["posiciones"] + ed[k]["posiciones"]}
+                    for k, v in cand.items() if k in ed}
+        if self.candidatos:
+            comunes = cruzar(self.candidatos)
+        for i, (cand, canciones, disco) in enumerate(self.anteriores):
+            if comunes:
+                break
+            # El disco de antes, guardado: tras dar la vuelta sin anticipar
+            # (buscando entre todos ganaba un recopilatorio: «The Look of
+            # Love» de Diana Krall, 2016, en vez de «Live in Paris»), o tras
+            # un falso positivo de Shazam a media cara.
+            comunes = cruzar(cand)
+            if comunes:
+                log(f"«{titulo}» es del disco de antes: se recupera.")
+                self.canciones, self.disco = canciones, disco
+                del self.anteriores[i]
+                if self.canciones and clave(self.canciones[-1]) == clave(titulo):
+                    self.candidatos, self.cuadra = comunes, True
+                    return self.disco      # la que sonaba antes del falso positivo
         if comunes:
             self.candidatos = comunes
             self.cuadra = True
@@ -470,7 +480,12 @@ class Sesion:
             if not ediciones:
                 return self.disco
             if self.candidatos:
-                log(f"«{titulo}» no casa con ningún disco de la sesión: disco nuevo.")
+                # Se guarda: si era un falso positivo de Shazam («Yeahhh» de
+                # The Whiteliner a media «'S Wonderful»), la siguiente lo
+                # recupera. Antes se perdía el disco entero.
+                log(f"«{titulo}» no casa con ningún disco de la sesión: disco nuevo (se guarda el de antes).")
+                if self.canciones:
+                    self.guardar()
                 self.canciones = []
             self.candidatos = ediciones
         self.canciones.append(titulo)
@@ -628,6 +643,7 @@ async def main():
     anticipada = None      # {"restaurar": bool, "tiempo": epoch si se pasó por tiempo} hasta que Shazam la confirma
     reconocida_wall = 0.0  # epoch en que Shazam dio la última canción nueva
     sin_tiempo = None      # canción cuya duración no cuadra: no pasar por tiempo
+    dudosa = False         # la que suena contradecía el disco y falta confirmarla
     escribir_tema({})
     await pintar_ficha(None)
     asyncio.create_task(animar())
@@ -668,7 +684,7 @@ async def main():
                 "portada": actual.get("portada", ""), "shazam": "",
                 "musicbrainz": actual.get("musicbrainz", ""),
                 "actualizado": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
-        anticipada = {"restaurar": not sesion.canciones and sesion.anterior is not None,
+        anticipada = {"restaurar": not sesion.canciones and bool(sesion.anteriores),
                       "tiempo": time.time() if por_tiempo else None, "de": clave_de(actual)}
         actual, prediccion = tema, None
         sincro = lrc.Sincro(0.0, inicio, DESFASE_LETRA)
@@ -693,6 +709,7 @@ async def main():
                 actual = {}
                 sesion.reiniciar()
                 sincro = prediccion = anticipada = None
+                dudosa = False
                 pantalla.quitar_letra()
                 escribir_tema({})
                 await pintar_ficha(None)
@@ -803,6 +820,11 @@ async def main():
                     except Exception as e:
                         log(f"AVISO: MusicBrainz no responde ({type(e).__name__}: {e}).")
                     await preparar()
+                if dudosa:
+                    # Shazam la ha dado dos veces: disco nuevo de verdad.
+                    dudosa = False
+                    log(f"Confirmada: {actual['cancion']}.")
+                    await preparar()
                 if pantalla.letra and not pantalla.confirmada:
                     pantalla.confirmada = True
                     log("Letra: canción confirmada, sale la letra.")
@@ -845,12 +867,20 @@ async def main():
                     # el disco (falso positivo típico de Shazam), a confirmar
                     # con otra consulta enseguida.
                     pantalla.confirmada = previas == 0 or sesion.cuadra
-                    if not pantalla.confirmada:
-                        proxima = min(proxima, time.monotonic() + CONFIRMAR)
+                dudosa = previas > 0 and not sesion.cuadra
+                if dudosa:
+                    # Contradice el disco (falso positivo típico de Shazam):
+                    # otra consulta enseguida, haya letra o no, y nada de
+                    # prever ni anticipar a partir de ella hasta confirmarla.
+                    proxima = min(proxima, time.monotonic() + CONFIRMAR)
                 await pintar_ficha(tema)
                 publicar(tema)
-                log(f"Suena: {tema['artista']} - {tema['cancion']} ({tema['album']}, {tema['ano']})")
-                await preparar()
+                log(f"Suena: {tema['artista']} - {tema['cancion']} ({tema['album']}, {tema['ano']})"
+                    + (" — contradice el disco, a confirmar." if dudosa else ""))
+                if dudosa:
+                    prediccion = None
+                else:
+                    await preparar()
 
         await asyncio.sleep(SONDEO)
 

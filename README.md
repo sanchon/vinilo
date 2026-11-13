@@ -535,6 +535,13 @@ qué disco y qué canción suenan:
     offset negativo de Shazam (el trozo empieza un poco antes que su
     grabación: −2 s en *Devil May Care*): descartarlo dejó la canción
     confirmada sin letra.
+  - **Falso positivo de Shazam a media cara** (2026-11-13: «Yeahhh» de The
+    Whiteliner en mitad de «'S Wonderful»): antes borraba la sesión del
+    disco. Ahora una canción que no casa con el disco guarda la sesión
+    (se guardan las 3 últimas, también las de dar la vuelta), se vuelve a
+    preguntar a Shazam a los 20 s (haya letra o no) y, hasta confirmarla, no
+    se prevé ni anticipa nada a partir de ella. Si la siguiente es del disco
+    guardado, se recupera («… es del disco de antes: se recupera»).
 - **Portada que no baja**: la ficha reintenta como mucho una vez por minuto;
   antes el fallo quedaba en caché y, como todo el disco comparte portada, se
   quedó sin ella (corte de red, 2026-11-13).
