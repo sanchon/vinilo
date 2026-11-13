@@ -529,6 +529,12 @@ qué disco y qué canción suenan:
     el orden de las ediciones y no preveía nada. Los títulos se comparan sin
     apóstrofos: MusicBrainz pone `I’ve` y Shazam `I've`, y una anticipación
     acertada se dio por fallida.
+  - **Letra tras la vuelta** (2026-11-13): la anticipada con el hueco del
+    final de la cara empieza a contar cuando acaba el hueco largo de la
+    vuelta (antes contaba desde el final de la cara anterior). Y vale el
+    offset negativo de Shazam (el trozo empieza un poco antes que su
+    grabación: −2 s en *Devil May Care*): descartarlo dejó la canción
+    confirmada sin letra.
 - **Portada que no baja**: la ficha reintenta como mucho una vez por minuto;
   antes el fallo quedaba en caché y, como todo el disco comparte portada, se
   quedó sin ella (corte de red, 2026-11-13).

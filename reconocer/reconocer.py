@@ -161,7 +161,10 @@ def offset_de(resultado):
         off = float((resultado.get("matches") or [{}])[0].get("offset"))
     except (TypeError, ValueError):
         return None
-    return off if off >= 0 else None
+    # Negativo = el trozo empieza un poco antes que la grabación de Shazam
+    # (−2 s en «Devil May Care» de Live in Paris): vale igual. Descartarlo
+    # dejó una canción confirmada sin letra.
+    return off if off > -30 else None
 
 
 # Coletillas de reedición digital: "Love Over Gold (Remastered)", "Brothers In
@@ -714,15 +717,18 @@ async def main():
                 # cambio («'Deed I Do» reconocida y aun así anticipada la de
                 # después): no anticipar sobre ella.
                 inicio = None
-            if inicio is None and anticipada and anticipada["tiempo"] is not None \
-                    and pista[0] - pista[1] - anticipada["tiempo"] <= RESINCRONIZAR:
-                # Se pasó por tiempo y el hueco llega justo detrás (aplausos
-                # que bajan): la canción empieza aquí, no al agotarse la otra.
+            if inicio is None and anticipada and (
+                    pista[1] >= SILENCIO_NUEVO_DISCO
+                    or (anticipada["tiempo"] is not None
+                        and pista[0] - pista[1] - anticipada["tiempo"] <= RESINCRONIZAR)):
+                # La anticipada aún sin confirmar empieza aquí: tras dar la
+                # vuelta (se anticipó con el hueco del final de la cara) o
+                # con un hueco justo detrás de pasar por tiempo (aplausos).
                 sincro = lrc.Sincro(0.0, time.monotonic() - (time.time() - pista[0]), DESFASE_LETRA)
                 if pantalla.letra:
                     pantalla.sincro = sincro
                 anticipada["tiempo"] = None
-                log("Hueco tras pasar por tiempo: la anticipada empieza aquí.")
+                log("La anticipada empieza aquí (tras el hueco).")
             elif inicio is not None:
                 await anticipar(inicio)
             elif pantalla.sincro:
@@ -781,8 +787,10 @@ async def main():
                 offset = offset_de(resultado)
                 if offset is not None:
                     sincro = lrc.Sincro(offset, t0, DESFASE_LETRA)
-                    if pantalla.letra:
-                        pantalla.sincro = sincro
+                if pantalla.letra and sincro:
+                    # También sin offset: si un hueco quitó la letra, vuelve
+                    # con la sincronía que hubiera.
+                    pantalla.sincro = sincro
                 if anticipada:
                     # Acertada: entra en la sesión (tras dar la vuelta, la
                     # del disco de antes) y se prevé la siguiente.
