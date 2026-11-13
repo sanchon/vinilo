@@ -14,11 +14,18 @@ FORZAR="${VINILO_FORZAR:-/control/forzar}"
 CANAL="${VINILO_CANAL:-/control/canal}"
 ICECAST="${VINILO_ICECAST:-icecast:8000}"
 ESPERA_MAX=40
+# Dos canales con el mismo CGI (2026-11-13): canal.ts -> /vinilo.ts (audio
+# original) y canal-limpio.ts (copia en el Dockerfile) -> /vinilo-limpio.ts
+# (sin pops). Los arranca a los dos el mismo ffmpeg de vinilo-video.
+case "${SCRIPT_NAME:-$0}" in
+    *limpio*) MOUNT=vinilo-limpio.ts ;;
+    *)        MOUNT=vinilo.ts ;;
+esac
 
 hay_ts() {
     wget -q -O - --timeout=3 "http://$ICECAST/status-json.xsl" 2>/dev/null \
         | jq -e '[.icestats.source] | flatten
-                 | any(.[]; .listenurl != null and (.listenurl | endswith("/vinilo.ts")))' \
+                 | any(.[]; .listenurl != null and (.listenurl | endswith("/'"$MOUNT"'")))' \
         >/dev/null 2>&1
 }
 
@@ -47,8 +54,8 @@ fi
 # icecast:8000; desde la LAN (servidor.lan:8010), el mismo host en el 8000.
 host="${HTTP_HOST:-vinilo-control:8010}"
 case "$host" in
-    vinilo-control*) destino="http://$ICECAST/vinilo.ts" ;;
-    *)               destino="http://${host%:*}:8000/vinilo.ts" ;;
+    vinilo-control*) destino="http://$ICECAST/$MOUNT" ;;
+    *)               destino="http://${host%:*}:8000/$MOUNT" ;;
 esac
 printf 'HTTP/1.0 302 Found\r\nLocation: %s\r\nContent-Length: 0\r\n\r\n' "$destino"
 echo "canal.ts: redirijo a $destino" >&2

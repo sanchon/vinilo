@@ -11,6 +11,8 @@
 # vez y se reparte en varias salidas del mismo ffmpeg:
 #   - Icecast MP3  -> para cualquier trasto con navegador o VLC
 #   - Icecast FLAC -> lo mismo, sin pérdida
+#   - Icecast MP3 y FLAC "limpios" -> lo mismo sin pops (adeclick); de aquí
+#     toma el audio el canal «sin pops» de la tele (vinilo-video)
 #   - nivel        -> RMS cada N segundos, para el JSON que pinta Homepage
 #
 # Tres modos, porque la entrada sigue capturando silencio
@@ -32,6 +34,14 @@ BITRATE="${VINILO_BITRATE:-320k}"
 ICECAST="${VINILO_ICECAST:-icecast:8000}"
 MOUNT="${VINILO_MOUNT:-/vinilo.mp3}"
 MOUNT_FLAC="${VINILO_MOUNT_FLAC:-/vinilo.flac}"
+# Salida sin pops (2026-11-13): adeclick quitó 30 de 32 pops medidos en la
+# intro de «Devil May Care» (Live in Paris) sin tocar lo demás (la diferencia
+# queda ~44 dB bajo la música) y va ~30x más rápido que tiempo real. t=4 es
+# el ajuste prudente: quita lo mismo que t=2 y toca menos. Las salidas de
+# siempre siguen intactas (y de ellas reconoce vinilo-reconocer).
+MOUNT_LIMPIO="${VINILO_MOUNT_LIMPIO:-/vinilo-limpio.mp3}"
+MOUNT_LIMPIO_FLAC="${VINILO_MOUNT_LIMPIO_FLAC:-/vinilo-limpio.flac}"
+DECLICK="${VINILO_DECLICK:-adeclick=t=4}"
 ESTADO_JSON="${VINILO_ESTADO_JSON:-/estado/vinilo.json}"
 PAUSA="${VINILO_PAUSA:-/control/pausa}"
 # Bandera de un solo uso que deja el panel al pulsar "Escuchar": arranca la
@@ -271,9 +281,11 @@ ffmpeg_medida() {
 # Todas las salidas.
 #   -password: mantiene la contraseña fuera de la URL, que ffmpeg sí imprime
 #       en sus mensajes de error.
+#   -filter_complex: el declick se calcula una vez para las dos salidas limpias.
 ffmpeg_completo() {
     ffmpeg -hide_banner -loglevel info -nostats -nostdin \
         -f alsa -ac 2 -ar "$RATE" -i "hw:$1,0" \
+        -filter_complex "[0:a]$FILTRO,$DECLICK,asplit=2[limpio_mp3][l];[l]aformat=sample_fmts=s16[limpio_flac]" \
         -map 0:a -af "$FILTRO" -c:a libmp3lame -b:a "$BITRATE" \
             -f mp3 -content_type audio/mpeg \
             -ice_name "Vinilo" \
@@ -285,6 +297,15 @@ ffmpeg_completo() {
             -ice_name "Vinilo (sin pérdida)" \
             -password "$ICECAST_SOURCE_PASSWORD" \
             "icecast://source@$ICECAST$MOUNT_FLAC" \
+        -map "[limpio_mp3]" -c:a libmp3lame -b:a "$BITRATE" \
+            -f mp3 -content_type audio/mpeg \
+            -ice_name "Vinilo (sin pops)" \
+            -password "$ICECAST_SOURCE_PASSWORD" \
+            "icecast://source@$ICECAST$MOUNT_LIMPIO" \
+        -map "[limpio_flac]" -c:a flac -f ogg -content_type audio/ogg \
+            -ice_name "Vinilo (sin pops, sin pérdida)" \
+            -password "$ICECAST_SOURCE_PASSWORD" \
+            "icecast://source@$ICECAST$MOUNT_LIMPIO_FLAC" \
         -map 0:a -af "$ANALISIS" \
             -f null /dev/null 2>&1
 }
@@ -341,13 +362,13 @@ hay_senal() {
 
 # Oyentes de los mounts de audio: mientras alguien escuche no se vuelve al
 # reposo, por muy callado que esté el disco.
-# Oyentes de verdad: descuenta a vinilo-video, que escucha el MP3 mientras el
-# canal de vídeo existe (si hay mount .ts, uno de los oyentes del MP3 es él).
+# Oyentes de verdad: descuenta a vinilo-video, que escucha un MP3 por cada
+# canal de vídeo que existe (original y sin pops: uno por mount .ts).
 hay_oyentes_reales() {
     total=$(wget -q -O - --timeout=4 "http://$ICECAST/status-json.xsl" 2>/dev/null \
         | jq -r '[.icestats.source] | flatten
                  | (map(.listeners // 0) | add // 0)
-                   - (if any(.[]; (.listenurl // "") | endswith("/vinilo.ts")) then 1 else 0 end)' 2>/dev/null)
+                   - ([.[] | select((.listenurl // "") | endswith(".ts"))] | length)' 2>/dev/null)
     [ -n "$total" ] && [ "$total" -gt 0 ] 2>/dev/null
 }
 

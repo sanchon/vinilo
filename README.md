@@ -92,6 +92,7 @@ esas, la URL directa de la LAN, que sigue abierta sin login.
 | PC, tablet, móvil en la LAN | `http://servidor.lan:8000/vinilo.mp3` (sin login) |
 | Cualquiera con VLC | Medio → Abrir ubicación de red → la URL de la LAN |
 | Sin pérdida (VLC, navegador) | `http://servidor.lan:8000/vinilo.flac` (Ogg FLAC, solo LAN) |
+| Sin pops | `http://servidor.lan:8000/vinilo-limpio.mp3` y `.flac` (ver «Calidad del audio») |
 | FireTV / AndroidTV | VLC for Android → *Nueva transmisión* → la URL de la LAN |
 | Dar de alta la emisora (VLC, apps de radio) | `http://servidor.lan:8010/vinilo.m3u`: MP3, FLAC y el canal con portada (vídeo, por `canal.ts`: arranca aunque esté en pausa), con nombre y logo (`escuchar.m3u`, servida por el panel; solo LAN) |
 
@@ -106,7 +107,20 @@ título**: en Ogg habría que inyectarlo en el propio flujo desde el capturador.
 |---|---|
 | `/vinilo.flac` | Ogg FLAC — **sin pérdida**, para VLC o navegador en la LAN |
 | `/vinilo.mp3` | MP3 320 kbps — el compatible con todo |
-| Canal de Jellyfin | ese mismo MP3, copiado sin recodificar dentro del TS |
+| `/vinilo-limpio.mp3` y `.flac` | lo mismo **sin pops** (`adeclick`) |
+| Canales de Jellyfin | *Vinilo* con el MP3 original y *Vinilo sin pops* con el limpio, copiados sin recodificar dentro del TS |
+
+**Sin pops** (desde 2026-11-13, pedido de Hugo tras oír un A/B). `capturar.sh`
+pasa la captura por `adeclick=t=4` (`VINILO_DECLICK`) una sola vez y la
+reparte a `/vinilo-limpio.mp3` y `/vinilo-limpio.flac`; las salidas de
+siempre quedan **intactas** y de ellas reconoce `vinilo-reconocer`. Medido
+con 2 min de la cara C de *Live in Paris* (Diana Krall, disco nuevo): de 32
+pops a 2; la diferencia con el original queda ~44 dB bajo la música y se
+concentra en los pops (los demás cambios caen en clics menores, no en los
+ataques del piano); ~30x más rápido que tiempo real. `t=2` quita lo mismo y
+toca más. Los pops de ese disco eran aleatorios (no a cada vuelta: no es el
+prensado) y casi todos en un canal: suciedad del surco; lavarlo es lo que de
+verdad los quita. Son 6 emisiones en Icecast (`ICECAST_MAX_SOURCES=8`).
 
 Ajustes del mixer. `capturar.sh` los reaplica **en cada arranque**, porque en
 el host no hay `alsactl` que restaure el estado de ALSA: tras un reinicio la
@@ -207,9 +221,14 @@ emite (`asetnsamples` + `astats` + `ametadata`), una medida por cada bloque de
 
 ## Canal en Jellyfin
 
-`vinilo.m3u` registra el tocadiscos como canal de **Live TV**, para que salga
-en las apps de Jellyfin que ya hay en las teles sin teclear URLs: *Live TV →
-Vinilo (tocadiscos)*.
+`vinilo.m3u` registra el tocadiscos como **dos canales** de **Live TV**, para
+que salga en las apps de Jellyfin que ya hay en las teles sin teclear URLs:
+*Vinilo (tocadiscos)*, con el audio original (`canal.ts` → `/vinilo.ts`), y
+*Vinilo sin pops (tocadiscos)*, con el limpio (`canal-limpio.ts`, copia del
+mismo CGI hecha en el Dockerfile → `/vinilo-limpio.ts`). Los dos los emite el
+mismo ffmpeg de `vinilo-video` (la imagen escalada una vez y codificada dos,
+~8 % de un core más): arrancan, se paran y salen en la guía juntos, con los
+mismos programas. Sin `VINILO_FUENTE_LIMPIO`, solo el original.
 
 Live TV espera **vídeo**: un canal de solo audio se ve como pantalla negra y,
 peor, **no aparece en la pestaña Guía si no hay EPG** (parece que no hay

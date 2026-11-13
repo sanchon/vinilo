@@ -13,4 +13,5 @@ COPY control.cgi canal.ts httpd.conf index.html /www/
 COPY img/ /www/img/
 # Lista para dar de alta la emisora en VLC o apps de radio (solo LAN).
 COPY escuchar.m3u /www/vinilo.m3u
-RUN chmod +x /usr/local/bin/capturar.sh /usr/local/bin/video.sh /www/control.cgi /www/canal.ts
+RUN chmod +x /usr/local/bin/capturar.sh /usr/local/bin/video.sh /www/control.cgi /www/canal.ts \
+    && cp -p /www/canal.ts /www/canal-limpio.ts

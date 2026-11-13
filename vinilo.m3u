@@ -1,3 +1,5 @@
 #EXTM3U
 #EXTINF:-1 tvg-id="vinilo" tvg-name="Vinilo" tvg-logo="http://vinilo-control:8010/img/logo.png" group-title="Casa",Vinilo (tocadiscos)
 http://vinilo-control:8010/canal.ts
+#EXTINF:-1 tvg-id="vinilo-limpio" tvg-name="Vinilo sin pops" tvg-logo="http://vinilo-control:8010/img/logo.png" group-title="Casa",Vinilo sin pops (tocadiscos)
+http://vinilo-control:8010/canal-limpio.ts

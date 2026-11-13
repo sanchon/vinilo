@@ -25,6 +25,12 @@ FICHA="${VINILO_FICHA:-/fondo/actual.png}"
 ICECAST="${VINILO_ICECAST:-icecast:8000}"
 FUENTE="${VINILO_FUENTE:-http://$ICECAST/vinilo.mp3}"
 MOUNT_TS="${VINILO_MOUNT_TS:-/vinilo.ts}"
+# Segundo canal, con el audio sin pops (adeclick en capturar.sh), pedido de
+# Hugo el 2026-11-13: «uno limpio y otro original». Mismo ffmpeg: la imagen
+# se codifica dos veces (~8 % de un core más), pero el arranque, la parada y
+# la guía van juntos. Sin VINILO_FUENTE_LIMPIO, solo el original.
+FUENTE_LIMPIO="${VINILO_FUENTE_LIMPIO:-}"
+MOUNT_TS_LIMPIO="${VINILO_MOUNT_TS_LIMPIO:-/vinilo-limpio.ts}"
 ESTADO_JSON="${VINILO_ESTADO_JSON:-/estado/vinilo.json}"
 FPS="${VINILO_FPS:-2}"
 ESPERA="${VINILO_ESPERA_SEG:-10}"
@@ -99,11 +105,12 @@ hay_senal() {
 # mide en reposo y tarda unos segundos en pasar a emitir. Arrancar sin él daba
 # 404, 10 s de espera y la guía diciendo "Sonando" con el canal sin existir
 # (Jellyfin fallaba al abrirlo; visto el 2026-11-07).
-hay_mp3() {
+hay_mp3() {  # el original y, si hay segundo canal, el sin pops
     wget -q -O - --timeout=4 "http://$ICECAST/status-json.xsl" 2>/dev/null \
-        | jq -e --arg m "${FUENTE##*/}" '
-            [.icestats.source] | flatten
-            | any(.[]; .listenurl != null and (.listenurl | endswith("/" + $m)))' \
+        | jq -e --arg m "${FUENTE##*/}" --arg l "${FUENTE_LIMPIO##*/}" '
+            [.icestats.source] | flatten | [.[].listenurl // empty] as $u
+            | ($u | any(endswith("/" + $m)))
+              and ($l == "" or ($u | any(endswith("/" + $l))))' \
             >/dev/null 2>&1
 }
 
@@ -112,14 +119,14 @@ pedido_canal() {
     [ $(( $(date +%s) - $(stat -c %Y "$CANAL" 2>/dev/null || echo 0) )) -lt "$CANAL_SEG" ]
 }
 
-# Oyentes conectados al canal: mientras alguien lo esté viendo no se corta,
-# por muy callado que esté el disco.
+# Oyentes conectados a los canales (los dos): mientras alguien vea alguno no
+# se corta, por muy callado que esté el disco.
 oyentes() {
     wget -q -O - --timeout=4 "http://$ICECAST/status-json.xsl" 2>/dev/null \
-        | jq -r --arg m "$MOUNT_TS" '
-            [.icestats.source] | flatten | .[]
-            | select(.listenurl != null and (.listenurl | endswith($m)))
-            | .listeners // 0' 2>/dev/null | head -1
+        | jq -r --arg m "$MOUNT_TS" --arg l "$MOUNT_TS_LIMPIO" '
+            [.icestats.source] | flatten
+            | map(select(.listenurl != null and ((.listenurl | endswith($m)) or (.listenurl | endswith($l))))
+                  | .listeners // 0) | add // 0' 2>/dev/null
 }
 
 emitir() {
@@ -138,17 +145,34 @@ emitir() {
     #     con el GOP por defecto tardaría casi un minuto en dar imagen.
     # -c:a copy: el MP3 viaja tal cual dentro del TS; solo se codifica una
     #     imagen casi siempre igual, a $FPS fps (~8% de un core medido a 2).
-    ffmpeg -hide_banner -loglevel warning -nostdin \
-        -re -f image2 -loop 1 -framerate "$FPS" -i "$img" \
-        -i "$FUENTE" \
-        -map 0:v -map 1:a \
-        -vf "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,format=yuv420p" \
-        -c:v libx264 -preset ultrafast -tune stillimage \
-        -g "$((FPS * 2))" -b:v 600k -maxrate 600k -bufsize 1200k \
-        -c:a copy -shortest \
-        -f mpegts -content_type video/mp2t \
-        -password "$ICECAST_SOURCE_PASSWORD" \
-        "icecast://source@$ICECAST$MOUNT_TS" &
+    # Con el canal sin pops: el mismo ffmpeg, la imagen escalada repartida
+    # con split y cada canal con su MP3 tal cual; arrancan y paran juntos.
+    vf="scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,format=yuv420p"
+    x264="-c:v libx264 -preset ultrafast -tune stillimage -g $((FPS * 2)) -b:v 600k -maxrate 600k -bufsize 1200k"
+    if [ -n "$FUENTE_LIMPIO" ]; then
+        # shellcheck disable=SC2086  # $x264: lista de opciones, se parte a propósito
+        ffmpeg -hide_banner -loglevel warning -nostdin \
+            -re -f image2 -loop 1 -framerate "$FPS" -i "$img" \
+            -i "$FUENTE" -i "$FUENTE_LIMPIO" \
+            -filter_complex "[0:v]$vf,split=2[v1][v2]" \
+            -map "[v1]" -map 1:a $x264 -c:a copy -shortest \
+                -f mpegts -content_type video/mp2t \
+                -password "$ICECAST_SOURCE_PASSWORD" \
+                "icecast://source@$ICECAST$MOUNT_TS" \
+            -map "[v2]" -map 2:a $x264 -c:a copy -shortest \
+                -f mpegts -content_type video/mp2t \
+                -password "$ICECAST_SOURCE_PASSWORD" \
+                "icecast://source@$ICECAST$MOUNT_TS_LIMPIO" &
+    else
+        # shellcheck disable=SC2086
+        ffmpeg -hide_banner -loglevel warning -nostdin \
+            -re -f image2 -loop 1 -framerate "$FPS" -i "$img" \
+            -i "$FUENTE" \
+            -map 0:v -map 1:a -vf "$vf" $x264 -c:a copy -shortest \
+                -f mpegts -content_type video/mp2t \
+                -password "$ICECAST_SOURCE_PASSWORD" \
+                "icecast://source@$ICECAST$MOUNT_TS" &
+    fi
     pid=$!
 }
 
@@ -166,12 +190,15 @@ escribir_guia() {
         ano=$(jq -r '.ano // ""' "$TEMA_JSON" 2>/dev/null || true)
         portada=$(jq -r '.portada // ""' "$TEMA_JSON" 2>/dev/null || true)
     fi
+    # Canales: id|nombre, separados por ";" (los mismos programas en todos).
+    canales="vinilo|Vinilo (tocadiscos)"
+    [ -n "$FUENTE_LIMPIO" ] && canales="$canales;vinilo-limpio|Vinilo sin pops (tocadiscos)"
     CANCION="$cancion" ALBUM="$album" ARTISTA="$artista" ANO="$ano" PORTADA="$portada" \
-    TZ=UTC awk -v estado="$1" -v img="$IMG" -v anos="$GUIA_ANOS" '
+    TZ=UTC awk -v estado="$1" -v img="$IMG" -v anos="$GUIA_ANOS" -v canales="$canales" '
     function ts(t) { return strftime("%Y%m%d%H%M%S +0000", t) }
     function x(t) { gsub(/&/, "\\&amp;", t); gsub(/</, "\\&lt;", t); gsub(/>/, "\\&gt;", t); gsub(/"/, "\\&quot;", t); return t }
     function prog(desde, hasta, titulo, desc, imagen) {
-        printf "  <programme start=\"%s\" stop=\"%s\" channel=\"vinilo\">\n", ts(desde), ts(hasta)
+        printf "  <programme start=\"%s\" stop=\"%s\" channel=\"%s\">\n", ts(desde), ts(hasta), canal
         printf "    <title lang=\"es\">%s</title>\n    <desc lang=\"es\">%s</desc>\n", titulo, desc
         printf "    <category lang=\"es\">Música</category>\n    <icon src=\"%s\" />\n  </programme>\n", imagen
     }
@@ -179,9 +206,14 @@ escribir_guia() {
         ahora = systime(); hoy = ahora - ahora % 86400
         print "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
         print "<tv generator-info-name=\"microserver/vinilo\">"
-        print "  <channel id=\"vinilo\">"
-        print "    <display-name>Vinilo (tocadiscos)</display-name>"
-        printf "    <icon src=\"%s/logo.png\" />\n  </channel>\n", img
+        nc = split(canales, cs, ";")
+        for (c = 1; c <= nc; c++) {
+            split(cs[c], par, "|")
+            printf "  <channel id=\"%s\">\n    <display-name>%s</display-name>\n", par[1], par[2]
+            printf "    <icon src=\"%s/logo.png\" />\n  </channel>\n", img
+        }
+        for (c = 1; c <= nc; c++) {
+        split(cs[c], par, "|"); canal = par[1]
         gt = "Vinilo en directo"; gd = "Lo que esté sonando en el tocadiscos de casa."
         if (ahora > hoy) prog(hoy, ahora, gt, gd, img "/logo.png")
         fin = hoy + 2 * 86400
@@ -199,6 +231,7 @@ escribir_guia() {
         else
             prog(ahora, fin, "Plato parado", "Ahora no suena nada. Pon un disco y el canal arranca solo en unos segundos.", img "/parado.png")
         for (d = fin; d < hoy + anos * 365 * 86400; d += 86400) prog(d, d + 86400, gt, gd, img "/logo.png")
+        }
         print "</tv>"
     }' > "$GUIA.tmp" || return 1
     # En el sitio, no con mv: el fichero es un bind mount y mv cambiaría el
