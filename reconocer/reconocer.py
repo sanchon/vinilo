@@ -33,8 +33,10 @@ Con el resultado:
     cambiar de pista se pasa ya a la canción siguiente del disco
     (lista de canciones de MusicBrainz), con su letra desde el primer
     segundo, también al dar la vuelta (A6 -> B1). Solo si la canción que
-    sonaba estaba acabando (un pasaje bajo a media canción no cuenta). Shazam
-    la confirma a los ~20 s; si no coincide, manda Shazam.
+    sonaba estaba acabando (un pasaje bajo a media canción no cuenta). Si no
+    hay hueco (directos: los aplausos enlazan las canciones), se pasa igual
+    cuando la que suena se agota según Shazam y la duración de MusicBrainz.
+    Shazam la confirma a los ~20 s; si no coincide, manda Shazam.
 
 Cuándo pregunta a Shazam: RETARDO_PISTA segundos después de cada cambio de
 pista que detecta el capturador (silencedetect, /estado/vinilo-pista) y, como
@@ -101,6 +103,9 @@ PASO_PAGINA = 7
 # Anticipar la siguiente solo si el hueco empezó entre ANTES_FIN s antes y
 # DESPUES_FIN s después del final previsto de la que sonaba.
 ANTES_FIN, DESPUES_FIN = 30, 20
+# Tras pasar a la siguiente por tiempo, un hueco que empieza hasta estos
+# segundos después marca su comienzo de verdad (se reajusta la letra).
+RESINCRONIZAR = 30
 MB_RELEASES = "https://musicbrainz.org/ws/2/release"
 
 logging.getLogger("asyncio").setLevel(logging.CRITICAL)  # ruido de aiohttp
@@ -429,7 +434,25 @@ class Sesion:
         """Mete una canción nueva y devuelve el disco elegido (o None)."""
         comunes = {}
         self.cuadra = False
-        if self.candidatos:
+        if self.canciones and clave(self.canciones[-1]) == clave(titulo):
+            # La misma otra vez (tras una anticipación fallida, Shazam vuelve
+            # a dar la que sonaba): repetida, la sesión ya no casaba con el
+            # orden de ninguna edición y no se preveía la siguiente.
+            self.cuadra = True
+            return self.disco
+        if not self.candidatos and self.anterior:
+            # Tras dar la vuelta sin anticipar: si la canción está en el disco
+            # de antes, es su otra cara. Si no, buscando entre todos ganaba un
+            # recopilatorio («The Look of Love» de Diana Krall, 2016, en vez
+            # de «Live in Paris»).
+            cand, canciones, disco = self.anterior
+            ed = discos_con(artista, titulo, {e["grupo"] for e in cand.values()})
+            comunes = {k: {**v, "posiciones": v["posiciones"] + ed[k]["posiciones"]}
+                       for k, v in cand.items() if k in ed}
+            if comunes:
+                log(f"«{titulo}» es del disco de antes: otra cara.")
+                self.canciones, self.disco, self.anterior = canciones, disco, None
+        elif self.candidatos:
             grupos = {e["grupo"] for e in self.candidatos.values()}
             # Con muchos discos candidatos la consulta acotada sería enorme:
             # entonces, búsqueda general (que se cruza igual).
@@ -599,7 +622,9 @@ async def main():
     fallos_seguidos = 0
     sincro = None          # posición en la canción que suena (Shazam o anticipada)
     prediccion = None      # la que viene detrás de `actual`
-    anticipada = None      # {"restaurar": bool} hasta que Shazam la confirma
+    anticipada = None      # {"restaurar": bool, "tiempo": epoch si se pasó por tiempo} hasta que Shazam la confirma
+    reconocida_wall = 0.0  # epoch en que Shazam dio la última canción nueva
+    sin_tiempo = None      # canción cuya duración no cuadra: no pasar por tiempo
     escribir_tema({})
     await pintar_ficha(None)
     asyncio.create_task(animar())
@@ -629,6 +654,29 @@ async def main():
                                     titulo_para_buscar(p["titulo"]))
         except Exception:
             pass                 # ya se intentará al anticiparla
+
+    async def anticipar(inicio, por_tiempo=False):
+        """Pasa ya a la prevista, como si hubiera empezado en `inicio`
+        (monotónico), hasta que Shazam la confirme o la corrija."""
+        nonlocal actual, prediccion, sincro, anticipada
+        p = prediccion
+        tema = {"cancion": p["titulo"], "artista": p["artista"],
+                "album": actual.get("album", ""), "ano": actual.get("ano", ""), "sello": "",
+                "portada": actual.get("portada", ""), "shazam": "",
+                "musicbrainz": actual.get("musicbrainz", ""),
+                "actualizado": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+        anticipada = {"restaurar": not sesion.canciones and sesion.anterior is not None,
+                      "tiempo": time.time() if por_tiempo else None, "de": clave_de(actual)}
+        actual, prediccion = tema, None
+        sincro = lrc.Sincro(0.0, inicio, DESFASE_LETRA)
+        pantalla.quitar_letra()
+        letra = await asyncio.to_thread(buscar_letra, tema, "")
+        if letra:
+            pantalla.letra, pantalla.sincro, pantalla.confirmada = letra, sincro, True
+        await pintar_ficha(tema)
+        publicar(tema)
+        log(f"Anticipo{' por tiempo' if por_tiempo else ''}: {tema['artista']} - {tema['cancion']} "
+            "(a confirmar con Shazam).")
 
     while True:
         est = leer_estado()
@@ -661,23 +709,22 @@ async def main():
             if pista[1] >= SILENCIO_NUEVO_DISCO and sesion.canciones:
                 log(f"Hueco de {int(pista[1])} s: posible disco nuevo, sesión nueva.")
                 sesion.reiniciar(guardar=True)
-            if inicio is not None:
-                p = prediccion
-                tema = {"cancion": p["titulo"], "artista": p["artista"],
-                        "album": actual.get("album", ""), "ano": actual.get("ano", ""), "sello": "",
-                        "portada": actual.get("portada", ""), "shazam": "",
-                        "musicbrainz": actual.get("musicbrainz", ""),
-                        "actualizado": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
-                anticipada = {"restaurar": not sesion.canciones and sesion.anterior is not None}
-                actual, prediccion = tema, None
-                sincro = lrc.Sincro(0.0, inicio, DESFASE_LETRA)
-                pantalla.quitar_letra()
-                letra = await asyncio.to_thread(buscar_letra, tema, "")
-                if letra:
-                    pantalla.letra, pantalla.sincro, pantalla.confirmada = letra, sincro, True
-                await pintar_ficha(tema)
-                publicar(tema)
-                log(f"Anticipo: {tema['artista']} - {tema['cancion']} (a confirmar con Shazam).")
+            if inicio is not None and reconocida_wall >= pista[0]:
+                # Shazam ya oyó la canción nueva en una consulta que pilló el
+                # cambio («'Deed I Do» reconocida y aun así anticipada la de
+                # después): no anticipar sobre ella.
+                inicio = None
+            if inicio is None and anticipada and anticipada["tiempo"] is not None \
+                    and pista[0] - pista[1] - anticipada["tiempo"] <= RESINCRONIZAR:
+                # Se pasó por tiempo y el hueco llega justo detrás (aplausos
+                # que bajan): la canción empieza aquí, no al agotarse la otra.
+                sincro = lrc.Sincro(0.0, time.monotonic() - (time.time() - pista[0]), DESFASE_LETRA)
+                if pantalla.letra:
+                    pantalla.sincro = sincro
+                anticipada["tiempo"] = None
+                log("Hueco tras pasar por tiempo: la anticipada empieza aquí.")
+            elif inicio is not None:
+                await anticipar(inicio)
             elif pantalla.sincro:
                 # Acabó la canción: la letra fuera hasta reconocer la
                 # siguiente. Se guarda: si era un falso cambio (pasaje muy
@@ -697,6 +744,21 @@ async def main():
             if estado_previo != "Sonando":
                 proxima = min(proxima, ahora + 5)
         estado_previo = est.get("estado", "")
+
+        # Sin hueco (directos: los aplausos enlazan una canción con otra y el
+        # nivel no baja): al agotarse la que suena, según Shazam y la duración
+        # de MusicBrainz, se pasa igual a la prevista. Al dar la vuelta no:
+        # eso siempre deja un hueco largo.
+        if sonando and prediccion and sincro and actual and not prediccion["vuelta"] \
+                and prediccion["de"] == clave_de(actual) and prediccion["dur_actual"] \
+                and prediccion["de"] != sin_tiempo:
+            sobra = sincro.posicion() - sincro.desfase - prediccion["dur_actual"]
+            if sobra >= 0:
+                log(f"La canción se ha agotado ({prediccion['dur_actual']:.0f} s) sin hueco.")
+                await anticipar(time.monotonic() - sobra, por_tiempo=True)
+                proxima = min(proxima, max(time.monotonic() + RETARDO_PISTA,
+                                           ultima_consulta + MIN_ENTRE_CONSULTAS))
+                ahora = time.monotonic()
 
         if sonando and ahora >= proxima:
             ultima_consulta = ahora
@@ -743,6 +805,10 @@ async def main():
                 offset = offset_de(resultado)
                 if anticipada:
                     log(f"Anticipación fallida: Shazam dice {tema['artista']} - {tema['cancion']}.")
+                    if anticipada["tiempo"] is not None and clave_de(tema) == anticipada["de"]:
+                        # Seguía la de antes: dura más que en MusicBrainz y
+                        # volvería a saltar en cuanto Shazam la diera.
+                        sin_tiempo = clave_de(tema)
                     anticipada = None
                 album_shazam = tema["album"]
                 pantalla.quitar_letra()
@@ -760,6 +826,7 @@ async def main():
                         tema["portada"] = portada
                 tema["actualizado"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
                 actual = tema
+                reconocida_wall = time.time()
                 sincro = lrc.Sincro(offset, t0, DESFASE_LETRA) if offset is not None else None
                 escribir_tema(tema)
                 letra = await asyncio.to_thread(buscar_letra, tema, album_shazam)

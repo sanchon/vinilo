@@ -506,6 +506,27 @@ qué disco y qué canción suenan:
     guarda; si Shazam confirma B1, se recupera (mismo disco, sigue
     anticipando). Si se pone otro disco, sale B1 hasta que Shazam lo
     corrige (~20 s).
+  - **Tras la vuelta sin anticipar** (desde 2026-11-13, pedido de Hugo): la
+    primera canción tras un hueco de ≥45 s se busca antes en los discos de la
+    sesión guardada; si está, sigue ese disco con sus canciones («… es del
+    disco de antes: otra cara»), también al pasar al 2.º disco de un doble
+    (B → C). Antes buscaba entre todos y ganaba un recopilatorio: *Live in
+    Paris* de Diana Krall, cara B, salió como *The Look of Love* (2016).
+  - **Sin hueco: por tiempo** (desde 2026-11-13, pedido de Hugo). En los
+    directos los aplausos enlazan las canciones y el nivel no baja de −42 dB
+    (*Live in Paris*: ningún hueco entre A1 y A2, y A2 salió ~2,5 min tarde,
+    con la consulta periódica). Cuando la que suena se agota según la
+    posición de Shazam y la duración de MusicBrainz, pasa a la prevista
+    igual («La canción se ha agotado…», «Anticipo por tiempo»). No al dar la
+    vuelta (eso deja siempre hueco). Si llega un hueco hasta 30 s después,
+    la canción empieza ahí (se reajusta la letra). Si Shazam dice que sigue
+    la de antes (dura más que en MusicBrainz), esa canción ya no se pasa por
+    tiempo, para no ir y volver.
+  - **Guardas** (2026-11-13): si una consulta periódica de Shazam ya pilló la
+    canción nueva, el cambio de pista que llega a la vez no anticipa la de
+    después; y la misma canción dada dos veces seguidas (tras una
+    anticipación fallida) no se repite en la sesión, que dejaba de casar con
+    el orden de las ediciones y no preveía nada.
   - Probado contra MusicBrainz con *El grito del tiempo* (2026-11-08): A3,
     A4 → A5; A5, A6 → B1 con cambio de cara; con una sola canción también
     acierta (*Tu sonrisa* → *Señales en el cielo*, A6 → B1); fuera de
