@@ -185,30 +185,13 @@ emitir() {
 # caduca solo en ≤48 h y queda el genérico.
 # $1 = sonando | parado. Con "sonando", el disco sale de $TEMA_JSON si lo hay.
 escribir_guia() {
-    cancion="" album="" artista="" ano="" portada="" progs="" info="" genero=""
+    cancion="" album="" artista="" ano="" portada="" progs=""
     if [ "$1" = sonando ] && [ -s "$TEMA_JSON" ]; then
         cancion=$(jq -r '.cancion // ""' "$TEMA_JSON" 2>/dev/null || true)
         album=$(jq -r '.album // ""' "$TEMA_JSON" 2>/dev/null || true)
         artista=$(jq -r '.artista // ""' "$TEMA_JSON" 2>/dev/null || true)
         ano=$(jq -r '.ano // ""' "$TEMA_JSON" 2>/dev/null || true)
         portada=$(jq -r '.portada // ""' "$TEMA_JSON" 2>/dev/null || true)
-        genero=$(jq -r '.genero // ""' "$TEMA_JSON" 2>/dev/null || true)
-        # Créditos de la pista (vinilo-reconocer, de MusicBrainz): «Cara A,
-        # pista 3 de «Aidalai» (1991, Ariola). Música y letra: … Producción: …».
-        info=$(jq -r 'select((.creditos // {}) != {}) | .creditos as $c |
-            def n(k): $c[k] // [] | join(", ");
-            ($c.pista // "") as $p |
-            (if ($p | test("^[A-Z][0-9]+$")) then "Cara \($p[0:1]), pista \($p[1:]) de "
-             elif ($p | test("^[0-9]+$")) then "Pista \($p) de " else "Del disco " end) as $donde |
-            ([.ano, (if (.sello // "") != "" then .sello else ($c.sello // "") end)] | map(select(. != null and . != "")) | join(", ")) as $ys |
-            [ "\($donde)«\(.album)»" + (if $ys != "" then " (\($ys))" else "" end),
-              (if n("musica") != "" and n("musica") == n("letra") then "Música y letra: \(n("musica"))"
-               else (if n("musica") != "" then "Música: \(n("musica"))" else empty end),
-                    (if n("letra") != "" then "Letra: \(n("letra"))" else empty end) end),
-              (if n("arreglos") != "" then "Arreglos: \(n("arreglos"))" else empty end),
-              (if n("produccion") != "" then "Producción: \(n("produccion"))" else empty end),
-              (if n("musicos") != "" then "Músicos: \(n("musicos"))" else empty end)
-            ] | map(. + ".") | join(" ")' "$TEMA_JSON" 2>/dev/null || true)
         # Programación del resto de la cara (vinilo-reconocer, con las
         # duraciones de MusicBrainz): una línea "inicio<TAB>fin<TAB>canción<TAB>
         # artista" para la que suena y otra por cada siguiente, y al final
@@ -224,16 +207,14 @@ escribir_guia() {
     off=$(date +%z | awk '{ s = substr($0, 1, 1) == "-" ? -1 : 1; print s * (substr($0, 2, 2) * 3600 + substr($0, 4, 2) * 60) }')
     canales="vinilo|Vinilo (original)|logo.png"
     [ -n "$FUENTE_LIMPIO" ] && canales="$canales;vinilo-limpio|Vinilo (sin pops)|logo-limpio.png"
-    CANCION="$cancion" ALBUM="$album" ARTISTA="$artista" ANO="$ano" PORTADA="$portada" PROGS="$progs" INFO="$info" GENERO="$genero" \
+    CANCION="$cancion" ALBUM="$album" ARTISTA="$artista" ANO="$ano" PORTADA="$portada" PROGS="$progs" \
     TZ=UTC awk -v estado="$1" -v img="$IMG" -v anos="$GUIA_ANOS" -v canales="$canales" -v off="$off" '
     function ts(t) { return strftime("%Y%m%d%H%M%S +0000", t) }
     function x(t) { gsub(/&/, "\\&amp;", t); gsub(/</, "\\&lt;", t); gsub(/>/, "\\&gt;", t); gsub(/"/, "\\&quot;", t); return t }
     function prog(desde, hasta, titulo, desc, imagen) {
         printf "  <programme start=\"%s\" stop=\"%s\" channel=\"%s\">\n", ts(desde), ts(hasta), canal
         printf "    <title lang=\"es\">%s</title>\n    <desc lang=\"es\">%s</desc>\n", titulo, desc
-        printf "    <category lang=\"es\">Música</category>\n"
-        if (genero != "") printf "    <category lang=\"es\">%s</category>\n", genero
-        printf "    <icon src=\"%s\" />\n  </programme>\n", imagen
+        printf "    <category lang=\"es\">Música</category>\n    <icon src=\"%s\" />\n  </programme>\n", imagen
     }
     BEGIN {
         ahora = systime(); hoy = ahora - ahora % 86400
@@ -258,8 +239,6 @@ escribir_guia() {
         if (desde > hoy) prog(hoy, desde, gt, gd, img "/logo.png")
         dd = ""
         if (al != "") { dd = "Del disco «" al "»"; if (ENVIRON["ANO"] != "") dd = dd " (" x(ENVIRON["ANO"]) ")"; dd = dd ". " }
-        # Con créditos (MusicBrainz), el texto entero lo da el jq de arriba.
-        if (estado == "sonando" && ca != "" && ENVIRON["INFO"] != "") dd = x(ENVIRON["INFO"]) " "
         if (np) {
             # Un solo programa hasta el fin de la cara (la rejilla de
             # Jellyfin no deja leer programas de 5 min): título, la que suena;
@@ -279,15 +258,13 @@ escribir_guia() {
             }
             t = "♪ " ca; if (ar != "") t = t " — " ar
             d = dd (lista != "" ? "Después: " lista "." : "")
-            genero = x(ENVIRON["GENERO"]); prog(desde, e, t, d, por != "" ? por : img "/sonando.png"); genero = ""
+            prog(desde, e, t, d, por != "" ? por : img "/sonando.png")
             if (e < fin) prog(e, fin, gt, gd, img "/logo.png")
         } else if (estado == "sonando" && ca != "") {
             # La canción (la da Shazam: lo fiable) y el artista en el título;
             # el disco (deducido con MusicBrainz) en la descripción.
             t = "♪ " ca; if (ar != "") t = t " — " ar
-            genero = x(ENVIRON["GENERO"])
             prog(ahora, fin, t, dd "Sonando en el tocadiscos (reconocido por Shazam).", por != "" ? por : img "/sonando.png")
-            genero = ""
         } else if (estado == "sonando")
             prog(ahora, fin, "♪ Sonando un disco", "El plato está girando: entra y escucha.", img "/sonando.png")
         else
@@ -320,7 +297,7 @@ marcar_guia() {  # $1 = sonando | parado
     if [ "$1" = sonando ] && [ -s "$TEMA_JSON" ]; then
         # Y la programación: la guía se rehace cuando vinilo-reconocer prevé
         # el resto de la cara (justo después de reconocer) o lo reajusta.
-        tema=$(jq -r 'select((.cancion // "") != "") | "\(.cancion)|\(.artista // "")|\(.album // "")|\((.fin // 0) / 60 | floor)|\([.proximas[]?.cancion] | join(","))|\(.tras.que // "")|\(.creditos.pista // "")"' "$TEMA_JSON" 2>/dev/null || true)
+        tema=$(jq -r 'select((.cancion // "") != "") | "\(.cancion)|\(.artista // "")|\(.album // "")|\((.fin // 0) / 60 | floor)|\([.proximas[]?.cancion] | join(","))|\(.tras.que // "")"' "$TEMA_JSON" 2>/dev/null || true)
         [ -n "$tema" ] && clave="$1|$tema"
     fi
     [ "$clave" = "$guia_estado" ] && return 0

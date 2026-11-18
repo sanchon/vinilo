@@ -430,14 +430,13 @@ qué disco y qué canción suenan:
     nunca la ejecutiva), hasta 6 músicos con su instrumento (traducidos los
     comunes) y el sello. Si la edición elegida no tiene créditos (muchas no
     los tienen), prueba hasta dos más del mismo disco, las de vinilo antes.
-    Van en `creditos` de `vinilo-tema.json` y salen en la descripción de la
-    guía («Cara A, pista 3 de «Aidalai» (1991, Ariola). Música y letra: …
-    Producción: …»), en la **ficha de la tele** (`ficha.py`: «cara B,
+    Van en `creditos` de `vinilo-tema.json` y salen en la **ficha de la
+    tele** (`ficha.py`: «cara B,
     pista 2» junto al disco y, sin letra, un renglón por papel, hasta 5; con
     letra, todos en un renglón pequeño en la cabecera, cortado con «…») y,
-    música, letra y producción, en el panel. El género
-    de Shazam (`genero`) va como segunda `<category>` en la guía. Se piden
-    en `preparar` (con la parrilla, un solo refresco) y al anticipar.
+    música, letra y producción, en el panel. **En la guía no** (Hugo, el
+    mismo día: la guía, solo la canción y el resto de la cara). Se piden en
+    `preparar` y al anticipar; al llegar se repinta la ficha.
   - **Parrilla del resto de la cara** (desde 2026-11-18, pedido de Hugo):
     sabido el disco, al prever la siguiente (`Sesion.siguiente`, la misma
     edición que vota la anticipación) `reconocer.py` (`programar`) añade a
@@ -446,7 +445,7 @@ qué disco y qué canción suenan:
     duraciones de MusicBrainz y `HUECO_GUIA` = 3 s entre pistas), más `tras`:
     «Fin de la cara A» (toca la vuelta) o «Fin del disco», bloque de 10 min.
     `video.sh` lo escribe como **un solo programa hasta el fin de la cara**:
-    título, la que suena; descripción, los créditos y «Después: 20:27 Naturaleza muerta ·
+    título, la que suena; descripción, el disco y «Después: 20:27 Naturaleza muerta ·
     20:32 1917 · 20:36 fin de la cara A» (hora local). Se probó un programa
     por canción (como una parrilla de tele) y se descartó el mismo día: la
     rejilla de Jellyfin no deja leer programas de ~5 min. Si falta la
