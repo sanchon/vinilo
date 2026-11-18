@@ -429,14 +429,17 @@ qué disco y qué canción suenan:
     de Shazam) y `proximas` (las que faltan de la cara, con su hora según las
     duraciones de MusicBrainz y `HUECO_GUIA` = 3 s entre pistas), más `tras`:
     «Fin de la cara A» (toca la vuelta) o «Fin del disco», bloque de 10 min.
-    `video.sh` las escribe como programas, cada uno con la portada. Si falta
-    la duración de la que suena no hay parrilla (solo la canción, como
-    antes); si falta la de una siguiente, la parrilla acaba antes de ella y
-    sin «Fin de la cara». Si la que suena se alarga, todo se corre (nada
-    empieza en el pasado). Tras dar la vuelta, la parrilla de la cara nueva
-    sale al confirmar Shazam la primera. La clave de refresco incluye la
-    lista y el fin en minutos, así que la guía se rehace al preverla (justo
-    después de reconocer cada canción).
+    `video.sh` lo escribe como **un solo programa hasta el fin de la cara**:
+    título, la que suena; descripción, «Después: 20:27 Naturaleza muerta ·
+    20:32 1917 · 20:36 fin de la cara A» (hora local). Se probó un programa
+    por canción (como una parrilla de tele) y se descartó el mismo día: la
+    rejilla de Jellyfin no deja leer programas de ~5 min. Si falta la
+    duración de la que suena no hay parrilla (solo la canción, como antes);
+    si falta la de una siguiente, la lista acaba antes de ella. Si la que
+    suena se alarga, todo se corre. Tras dar la vuelta, la cara nueva sale
+    al confirmar Shazam la primera. La clave de refresco incluye la lista y
+    el fin en minutos, así que la guía se rehace al preverla (justo después
+    de reconocer cada canción).
   - **Panel**: portada, canción, artista y álbum.
   - **Ficha para el canal de vídeo** (`ficha.py`, Pillow): 1280×720 con la
     portada sobre un fondo hecho con ella misma desenfocada, y canción,

@@ -203,10 +203,12 @@ escribir_guia() {
     fi
     # Canales: id|nombre, separados por ";" (los mismos programas en todos).
     # Canales: id|nombre|logo (los nombres, como en vinilo.m3u).
+    # Diferencia con UTC en s (las horas de la descripción van en la local).
+    off=$(date +%z | awk '{ s = substr($0, 1, 1) == "-" ? -1 : 1; print s * (substr($0, 2, 2) * 3600 + substr($0, 4, 2) * 60) }')
     canales="vinilo|Vinilo (original)|logo.png"
     [ -n "$FUENTE_LIMPIO" ] && canales="$canales;vinilo-limpio|Vinilo (sin pops)|logo-limpio.png"
     CANCION="$cancion" ALBUM="$album" ARTISTA="$artista" ANO="$ano" PORTADA="$portada" PROGS="$progs" \
-    TZ=UTC awk -v estado="$1" -v img="$IMG" -v anos="$GUIA_ANOS" -v canales="$canales" '
+    TZ=UTC awk -v estado="$1" -v img="$IMG" -v anos="$GUIA_ANOS" -v canales="$canales" -v off="$off" '
     function ts(t) { return strftime("%Y%m%d%H%M%S +0000", t) }
     function x(t) { gsub(/&/, "\\&amp;", t); gsub(/</, "\\&lt;", t); gsub(/>/, "\\&gt;", t); gsub(/"/, "\\&quot;", t); return t }
     function prog(desde, hasta, titulo, desc, imagen) {
@@ -238,36 +240,26 @@ escribir_guia() {
         dd = ""
         if (al != "") { dd = "Del disco «" al "»"; if (ENVIRON["ANO"] != "") dd = dd " (" x(ENVIRON["ANO"]) ")"; dd = dd ". " }
         if (np) {
-            # Como programas de tele: la que suena y las que faltan de la
-            # cara, a la hora prevista. Si la que suena se alarga más de lo
-            # previsto, todo se corre (nunca empieza nada en el pasado).
-            t = desde
-            for (k = 1; k <= np; k++) {
+            # Un solo programa hasta el fin de la cara (la rejilla de
+            # Jellyfin no deja leer programas de 5 min): título, la que suena;
+            # descripción, el resto de la cara a su hora prevista (en hora
+            # de Madrid: off). Si la que suena se alarga, todo se corre.
+            split(ps[1], f, "\t"); corre = (f[2] + 0 < ahora + 60) ? ahora + 60 - f[2] : 0
+            e = f[2] + corre; lista = ""
+            for (k = 2; k <= np; k++) {
                 split(ps[k], f, "\t")
+                h = strftime("%H:%M", f[1] + corre + off)
                 if (f[2] == "") {          # qué viene tras la cara
-                    if (f[3] == "vuelta") {
-                        tt = "Fin de la cara" (f[4] != "" ? " " x(f[4]) : ""); td = "Toca darle la vuelta al disco."
-                    } else {
-                        tt = "Fin del disco"; td = (al != "" ? "Se acabó «" al "». " : "") "Pon otro y el canal sigue solo."
-                    }
-                    s = (k > 1 && f[1] + 0 > t) ? f[1] + 0 : t
-                    if (s < ahora) s = ahora
-                    prog(s, s + 600, tt, td, img "/parado.png"); t = s + 600
-                    continue
-                }
-                s = f[1] + 0; e = f[2] + 0
-                if (k == 1) { s = desde; if (e < ahora + 60) e = ahora + 60 }
-                else { if (s < t) { e += t - s; s = t } }
-                if (k == 1) {
-                    tt = "♪ " ca; if (ar != "") tt = tt " — " ar
-                    td = dd "Sonando en el tocadiscos (reconocido por Shazam)."
+                    tt = f[3] == "vuelta" ? "fin de la cara" (f[4] != "" ? " " x(f[4]) : "") " (toca darle la vuelta)" : "fin del disco"
+                    lista = (lista != "" ? lista " · " : "") h " " tt
                 } else {
-                    tt = "♪ " x(f[3]); if (f[4] != "") tt = tt " — " x(f[4])
-                    td = dd "Prevista: la siguiente de la cara, a la hora que dan las duraciones de MusicBrainz."
+                    lista = (lista != "" ? lista " · " : "") h " " x(f[3]); e = f[2] + corre
                 }
-                prog(s, e, tt, td, por != "" ? por : img "/sonando.png"); t = e
             }
-            if (t < fin) prog(t, fin, gt, gd, img "/logo.png")
+            t = "♪ " ca; if (ar != "") t = t " — " ar
+            d = dd "Ahora: " ca "." (lista != "" ? " Después: " lista "." : "")
+            prog(desde, e, t, d, por != "" ? por : img "/sonando.png")
+            if (e < fin) prog(e, fin, gt, gd, img "/logo.png")
         } else if (estado == "sonando" && ca != "") {
             # La canción (la da Shazam: lo fiable) y el artista en el título;
             # el disco (deducido con MusicBrainz) en la descripción.
