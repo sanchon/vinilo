@@ -185,19 +185,27 @@ emitir() {
 # caduca solo en ≤48 h y queda el genérico.
 # $1 = sonando | parado. Con "sonando", el disco sale de $TEMA_JSON si lo hay.
 escribir_guia() {
-    cancion="" album="" artista="" ano="" portada=""
+    cancion="" album="" artista="" ano="" portada="" progs=""
     if [ "$1" = sonando ] && [ -s "$TEMA_JSON" ]; then
         cancion=$(jq -r '.cancion // ""' "$TEMA_JSON" 2>/dev/null || true)
         album=$(jq -r '.album // ""' "$TEMA_JSON" 2>/dev/null || true)
         artista=$(jq -r '.artista // ""' "$TEMA_JSON" 2>/dev/null || true)
         ano=$(jq -r '.ano // ""' "$TEMA_JSON" 2>/dev/null || true)
         portada=$(jq -r '.portada // ""' "$TEMA_JSON" 2>/dev/null || true)
+        # Programación del resto de la cara (vinilo-reconocer, con las
+        # duraciones de MusicBrainz): una línea "inicio<TAB>fin<TAB>canción<TAB>
+        # artista" para la que suena y otra por cada siguiente, y al final
+        # "inicio<TAB><TAB>vuelta|fin<TAB>cara" si se sabe qué viene después.
+        progs=$(jq -r 'select(.inicio and .fin) |
+            ([.inicio, .fin, .cancion, .artista] | @tsv),
+            (.proximas[]? | [.inicio, .fin, .cancion, .artista] | @tsv),
+            (.tras // empty | [.inicio, "", .que, .lado] | @tsv)' "$TEMA_JSON" 2>/dev/null || true)
     fi
     # Canales: id|nombre, separados por ";" (los mismos programas en todos).
     # Canales: id|nombre|logo (los nombres, como en vinilo.m3u).
     canales="vinilo|Vinilo (original)|logo.png"
     [ -n "$FUENTE_LIMPIO" ] && canales="$canales;vinilo-limpio|Vinilo (sin pops)|logo-limpio.png"
-    CANCION="$cancion" ALBUM="$album" ARTISTA="$artista" ANO="$ano" PORTADA="$portada" \
+    CANCION="$cancion" ALBUM="$album" ARTISTA="$artista" ANO="$ano" PORTADA="$portada" PROGS="$progs" \
     TZ=UTC awk -v estado="$1" -v img="$IMG" -v anos="$GUIA_ANOS" -v canales="$canales" '
     function ts(t) { return strftime("%Y%m%d%H%M%S +0000", t) }
     function x(t) { gsub(/&/, "\\&amp;", t); gsub(/</, "\\&lt;", t); gsub(/>/, "\\&gt;", t); gsub(/"/, "\\&quot;", t); return t }
@@ -219,17 +227,52 @@ escribir_guia() {
         for (c = 1; c <= nc; c++) {
         split(cs[c], par, "|"); canal = par[1]
         gt = "Vinilo en directo"; gd = "Lo que esté sonando en el tocadiscos de casa."
-        if (ahora > hoy) prog(hoy, ahora, gt, gd, img "/logo.png")
         fin = hoy + 2 * 86400
         ca = x(ENVIRON["CANCION"]); al = x(ENVIRON["ALBUM"]); ar = x(ENVIRON["ARTISTA"])
         por = x(ENVIRON["PORTADA"])
-        if (estado == "sonando" && ca != "") {
+        np = (estado == "sonando" && ca != "" && ENVIRON["PROGS"] != "") ? split(ENVIRON["PROGS"], ps, "\n") : 0
+        # La que suena empieza cuando empezó (si fue hoy); si no, ahora.
+        desde = ahora
+        if (np) { split(ps[1], f, "\t"); if (f[1] + 0 > hoy && f[1] + 0 < ahora) desde = f[1] + 0 }
+        if (desde > hoy) prog(hoy, desde, gt, gd, img "/logo.png")
+        dd = ""
+        if (al != "") { dd = "Del disco «" al "»"; if (ENVIRON["ANO"] != "") dd = dd " (" x(ENVIRON["ANO"]) ")"; dd = dd ". " }
+        if (np) {
+            # Como programas de tele: la que suena y las que faltan de la
+            # cara, a la hora prevista. Si la que suena se alarga más de lo
+            # previsto, todo se corre (nunca empieza nada en el pasado).
+            t = desde
+            for (k = 1; k <= np; k++) {
+                split(ps[k], f, "\t")
+                if (f[2] == "") {          # qué viene tras la cara
+                    if (f[3] == "vuelta") {
+                        tt = "Fin de la cara" (f[4] != "" ? " " x(f[4]) : ""); td = "Toca darle la vuelta al disco."
+                    } else {
+                        tt = "Fin del disco"; td = (al != "" ? "Se acabó «" al "». " : "") "Pon otro y el canal sigue solo."
+                    }
+                    s = (k > 1 && f[1] + 0 > t) ? f[1] + 0 : t
+                    if (s < ahora) s = ahora
+                    prog(s, s + 600, tt, td, img "/parado.png"); t = s + 600
+                    continue
+                }
+                s = f[1] + 0; e = f[2] + 0
+                if (k == 1) { s = desde; if (e < ahora + 60) e = ahora + 60 }
+                else { if (s < t) { e += t - s; s = t } }
+                if (k == 1) {
+                    tt = "♪ " ca; if (ar != "") tt = tt " — " ar
+                    td = dd "Sonando en el tocadiscos (reconocido por Shazam)."
+                } else {
+                    tt = "♪ " x(f[3]); if (f[4] != "") tt = tt " — " x(f[4])
+                    td = dd "Prevista: la siguiente de la cara, a la hora que dan las duraciones de MusicBrainz."
+                }
+                prog(s, e, tt, td, por != "" ? por : img "/sonando.png"); t = e
+            }
+            if (t < fin) prog(t, fin, gt, gd, img "/logo.png")
+        } else if (estado == "sonando" && ca != "") {
             # La canción (la da Shazam: lo fiable) y el artista en el título;
             # el disco (deducido con MusicBrainz) en la descripción.
             t = "♪ " ca; if (ar != "") t = t " — " ar
-            d = ""
-            if (al != "") { d = "Del disco «" al "»"; if (ENVIRON["ANO"] != "") d = d " (" x(ENVIRON["ANO"]) ")"; d = d ". " }
-            prog(ahora, fin, t, d "Sonando en el tocadiscos (reconocido por Shazam).", por != "" ? por : img "/sonando.png")
+            prog(ahora, fin, t, dd "Sonando en el tocadiscos (reconocido por Shazam).", por != "" ? por : img "/sonando.png")
         } else if (estado == "sonando")
             prog(ahora, fin, "♪ Sonando un disco", "El plato está girando: entra y escucha.", img "/sonando.png")
         else
@@ -260,7 +303,9 @@ marcar_guia() {  # $1 = sonando | parado
     # La clave incluye la canción: cada canción nueva reescribe la guía.
     clave="$1"
     if [ "$1" = sonando ] && [ -s "$TEMA_JSON" ]; then
-        tema=$(jq -r 'select((.cancion // "") != "") | "\(.cancion)|\(.artista // "")|\(.album // "")"' "$TEMA_JSON" 2>/dev/null || true)
+        # Y la programación: la guía se rehace cuando vinilo-reconocer prevé
+        # el resto de la cara (justo después de reconocer) o lo reajusta.
+        tema=$(jq -r 'select((.cancion // "") != "") | "\(.cancion)|\(.artista // "")|\(.album // "")|\((.fin // 0) / 60 | floor)|\([.proximas[]?.cancion] | join(","))|\(.tras.que // "")"' "$TEMA_JSON" 2>/dev/null || true)
         [ -n "$tema" ] && clave="$1|$tema"
     fi
     [ "$clave" = "$guia_estado" ] && return 0

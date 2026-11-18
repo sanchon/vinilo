@@ -107,6 +107,9 @@ ANTES_FIN, DESPUES_FIN = 30, 20
 # segundos después marca su comienzo de verdad (se reajusta la letra).
 RESINCRONIZAR = 30
 MB_RELEASES = "https://musicbrainz.org/ws/2/release"
+# Guía de Jellyfin: segundos que se suponen entre una canción y la siguiente
+# (el surco de separación) al prever a qué hora empieza cada una.
+HUECO_GUIA = 3
 
 logging.getLogger("asyncio").setLevel(logging.CRITICAL)  # ruido de aiohttp
 
@@ -421,7 +424,7 @@ class Sesion:
                 continue
             vinilo_encaja = vinilo_encaja or datos["vinilo"]
             if i + 1 < len(pistas):
-                votos.append((datos["vinilo"], pistas[i + 1], pistas[i]))
+                votos.append((datos["vinilo"], pistas[i + 1], pistas[i], pistas, i))
         # Si un vinilo encaja, manda el vinilo; y si en él no hay siguiente,
         # se acabó el disco: los extras del CD no suenan en el plato (pasó
         # con la última de la cara B: anticipó un extra del CD).
@@ -434,9 +437,17 @@ class Sesion:
             cuenta.setdefault(clave(v[1]["titulo"]), []).append(v)
         gana = max(cuenta.values(), key=len)
         # Hay ediciones en MusicBrainz sin duraciones: mejor una que las tenga.
-        _, sig, act = max(gana, key=lambda v: bool(v[2]["dur"]))
+        _, sig, act, pistas, i = max(gana, key=lambda v: bool(v[2]["dur"]))
+        # Para la guía de Jellyfin: lo que queda de esta cara tras la que
+        # suena (empezando por `sig`), en esa misma edición, y qué viene
+        # después (dar la vuelta o fin del disco).
+        cara = [p for p in pistas[i + 1:] if p["lado"] == act["lado"]] \
+            if sig["lado"] == act["lado"] else []
+        tras = "vuelta" if len(pistas) > i + 1 + len(cara) else "fin"
         return {"titulo": sig["titulo"], "artista": sig["artista"], "dur": sig["dur"],
-                "dur_actual": act["dur"], "vuelta": sig["lado"] != act["lado"]}
+                "dur_actual": act["dur"], "vuelta": sig["lado"] != act["lado"],
+                "cara": [{"cancion": p["titulo"], "artista": p["artista"], "dur": p["dur"]} for p in cara],
+                "tras": tras, "lado": act["lado"][1]}
 
     def anadir(self, artista, titulo):
         """Mete una canción nueva y devuelve el disco elegido (o None)."""
@@ -611,6 +622,34 @@ def publicar(tema):
     poner_titulo_icecast(titulo)
 
 
+def programar(tema, sincro, dur, cara, tras, lado):
+    """Programación del resto de la cara para la guía de Jellyfin (la
+    escribe vinilo-video como si fueran programas): inicio y fin (epoch) de
+    la que suena y de las que faltan, según las duraciones de MusicBrainz, y
+    qué viene después (tras: dar la vuelta o fin del disco). Sin duración de
+    la que suena no se programa nada; si falta la de una de las siguientes,
+    la programación acaba antes de ella."""
+    for k in ("inicio", "fin", "proximas", "tras"):
+        tema.pop(k, None)
+    if not dur:
+        return
+    ahora = time.time()
+    t = ahora - (sincro.posicion() - sincro.desfase) if sincro else ahora
+    tema["inicio"], tema["fin"] = round(t), round(t + dur)
+    t += dur
+    proximas = []
+    for p in cara:
+        if not p["dur"]:
+            break
+        t += HUECO_GUIA
+        proximas.append({"cancion": p["cancion"], "artista": p["artista"] or tema["artista"],
+                         "inicio": round(t), "fin": round(t + p["dur"])})
+        t += p["dur"]
+    tema["proximas"] = proximas
+    if len(proximas) == len(cara):
+        tema["tras"] = {"que": tras, "lado": lado or "", "inicio": round(t)}
+
+
 def cuando_anticipar(prediccion, sincro, actual, pista):
     """Instante (monotónico) en que empezó la canción nueva si toca
     anticipar la prevista, o None. Toca si el hueco empezó cuando la que
@@ -670,6 +709,8 @@ async def main():
             p["dur_actual"] = pantalla.letra["duracion"]
         prediccion = p
         log(f"Siguiente prevista: {p['artista']} - {p['titulo']}" + (" (otra cara)" if p["vuelta"] else "") + ".")
+        programar(actual, sincro, p["dur_actual"], p["cara"], p["tras"], p["lado"])
+        escribir_tema(actual)
         try:
             await asyncio.to_thread(lrc.buscar, p["artista"], p["titulo"], (actual.get("album"),),
                                     titulo_para_buscar(p["titulo"]))
@@ -690,6 +731,10 @@ async def main():
                       "tiempo": time.time() if por_tiempo else None, "de": clave_de(actual)}
         actual, prediccion = tema, None
         sincro = lrc.Sincro(0.0, inicio, DESFASE_LETRA)
+        # La guía sigue con lo que quedaba de la cara (se rehace al confirmarla).
+        # Tras dar la vuelta no: la cara nueva se sabe al confirmar la canción.
+        if not p["vuelta"]:
+            programar(tema, sincro, p["dur"], p["cara"][1:], p["tras"], p["lado"])
         pantalla.quitar_letra()
         letra = await asyncio.to_thread(buscar_letra, tema, "")
         if letra:
