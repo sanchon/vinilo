@@ -432,7 +432,10 @@ qué disco y qué canción suenan:
     los tienen), prueba hasta dos más del mismo disco, las de vinilo antes.
     Van en `creditos` de `vinilo-tema.json` y salen en la descripción de la
     guía («Cara A, pista 3 de «Aidalai» (1991, Ariola). Música y letra: …
-    Producción: …») y, música, letra y producción, en el panel. El género
+    Producción: …»), en la **ficha de la tele** (`ficha.py`: «cara B,
+    pista 2» junto al disco y, sin letra, un renglón por papel, hasta 5; con
+    letra, todos en un renglón pequeño en la cabecera, cortado con «…») y,
+    música, letra y producción, en el panel. El género
     de Shazam (`genero`) va como segunda `<category>` en la guía. Se piden
     en `preparar` (con la parrilla, un solo refresco) y al anticipar.
   - **Parrilla del resto de la cara** (desde 2026-11-18, pedido de Hugo):

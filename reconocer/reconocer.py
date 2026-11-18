@@ -798,6 +798,8 @@ async def main():
                 tema["sello"] = c["sello"]
             if escribir:
                 escribir_tema(tema)
+            if pantalla.tema is tema:
+                await pintar_ficha()     # la ficha de la tele los enseña
             log(f"Créditos: {', '.join(f'{k} {len(v)}' for k, v in c.items() if isinstance(v, list))}.")
 
     async def preparar():

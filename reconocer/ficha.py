@@ -4,11 +4,13 @@ La pinta vinilo-reconocer al cambiar de canción y la emite vinilo-video como
 imagen fija (ffmpeg la vuelve a leer en cada fotograma, así que basta con
 reemplazar el fichero). Portada a la izquierda sobre un fondo hecho con la
 propia portada desenfocada y oscurecida; canción, artista y disco a la
-derecha. Sin tema, el plato con «♪ Sonando». Con letra sincronizada
+derecha, con la pista y sus créditos (MusicBrainz) debajo. Sin tema, el
+plato con «♪ Sonando». Con letra sincronizada
 (letra.py), cabecera pequeña arriba y la letra debajo, con la línea que
 suena resaltada; se repinta en cada línea.
 """
 import io
+import re
 import time
 import os
 import urllib.request
@@ -118,7 +120,31 @@ def _texto_disco(tema):
     disco = tema.get("album", "")
     if tema.get("ano"):
         disco = f"{disco} · {tema['ano']}" if disco else tema["ano"]
+    pista = (tema.get("creditos") or {}).get("pista", "")
+    if re.fullmatch(r"[A-Z]\d+", pista):
+        pista = f"cara {pista[0]}, pista {pista[1:]}"
+    elif pista.isdigit():
+        pista = f"pista {pista}"
+    else:
+        pista = ""
+    if disco and pista:
+        disco = f"{disco} · {pista}"
     return disco
+
+
+def _texto_creditos(tema):
+    """Créditos de la pista (MusicBrainz, ver creditos() en reconocer.py),
+    una cadena por papel: «Música y letra: …», «Producción: …»."""
+    c = tema.get("creditos") or {}
+    n = lambda k: ", ".join(c.get(k) or [])
+    res = []
+    if n("musica") and n("musica") == n("letra"):
+        res.append(f"Música y letra: {n('musica')}")
+    else:
+        res += [f"{t}: {n(k)}" for t, k in (("Música", "musica"), ("Letra", "letra")) if n(k)]
+    res += [f"{t}: {n(k)}" for t, k in (("Arreglos", "arreglos"), ("Producción", "produccion"),
+                                         ("Músicos", "musicos")) if n(k)]
+    return res
 
 
 def _guardar(lienzo, destino):
@@ -154,14 +180,23 @@ def pintar(tema, destino, letra=None, idx=None, sincronizada=True):
         disco = _texto_disco(tema)
         if disco:
             bloques.append((_fuente(False, 30), disco, (170, 170, 182), 2))
+        # Créditos: hasta 5 renglones en total, cada papel en el suyo.
+        quedan = 5
+        for credito in _texto_creditos(tema):
+            if quedan <= 0:
+                break
+            bloques.append((_fuente(False, 23), credito, (150, 150, 165), min(2, quedan), "pegado"))
+            quedan -= len(_partir(d, credito, _fuente(False, 23), ancho_texto, 2))
 
         lineas = []
-        for fuente, texto, color, maximo in bloques:
+        for fuente, texto, color, maximo, *pegado in bloques:
+            if pegado and len(lineas) > 1 and lineas[-1] is None and lineas[-2][0].size == fuente.size:
+                lineas.pop()             # créditos seguidos, sin separación
             for l in _partir(d, texto, fuente, ancho_texto, maximo):
                 lineas.append((fuente, l, color))
             lineas.append(None)          # separación entre bloques
         lineas = lineas[:-1]
-        alto_linea = lambda f: f.size + 14
+        alto_linea = lambda f: f.size + (8 if f.size < 25 else 14)
         total = sum(alto_linea(x[0]) if x else 18 for x in lineas)
         y = (ALTO - total) // 2
         for x in lineas:
@@ -197,13 +232,15 @@ def _con_letra(tema, letra, idx, sincronizada=True):
     ancho = ANCHO - x_texto - MARGEN
     cab = [(_fuente(True, 38), tema.get("cancion", ""), (255, 255, 255)),
            (_fuente(False, 28), tema.get("artista", ""), (225, 225, 232)),
-           (_fuente(False, 24), _texto_disco(tema), (170, 170, 182))]
+           (_fuente(False, 24), _texto_disco(tema), (170, 170, 182)),
+           # Los créditos, en un renglón (cortado con «…» si no caben).
+           (_fuente(False, 19), " · ".join(_texto_creditos(tema)), (145, 145, 160))]
     cab = [(f, _partir(d, t, f, ancho, 1)[0], c) for f, t, c in cab if t]
-    total = sum(f.size + 12 for f, _, _ in cab)
+    total = sum(f.size + 10 for f, _, _ in cab)
     y = y0 + (MINI - total) // 2
     for f, t, c in cab:
         d.text((x_texto, y), t, font=f, fill=c)
-        y += f.size + 12
+        y += f.size + 10
 
     ancho = ANCHO - 2 * X_LETRA
     f_actual, f_otra = _fuente(True, 32), _fuente(False, 29)
