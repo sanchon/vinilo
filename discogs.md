@@ -38,6 +38,3 @@ No imprimir `$T` ni hacer `set -a; . .env` (ver [`docs/seguridad/secretos.md`](.
 - La nota (`/rating`) valora sobre todo el disco, no el prensaje. La API no expone las reseñas.
 - `basic_information.year` de una release puede ser `0` (año desconocido).
 
-## Criterio de Hugo al comprar
-
-No busca ediciones audiófilas: busca joyas algo olvidadas y el ritual de poner el disco. Por eso se eligen ediciones normales y asequibles (original de la época de segunda mano, o reedición europea) que tengan copias a la venta.
