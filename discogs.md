@@ -30,11 +30,31 @@ No imprimir `$T` ni hacer `set -a; . .env` (ver [`docs/seguridad/secretos.md`](.
 - **Master**: el disco en abstracto (p. ej. *Love Over Gold*). **Release**: una edición concreta (país, sello, año y formato). La lista de deseos y la colección guardan **releases**, no masters.
 - Para elegir una edición: `masters/<id>/versions?format=Vinyl` y descartar las que llevan `Unofficial Release` (piratas) o `Promo` en `format`. `stats.community.in_collection` indica lo extendida que está una edición.
 
+## Buscar en una tienda
+
+La búsqueda dentro de la tienda de un vendedor solo existe en la web. La abre **FlareSolverr** (contenedor `flaresolverr` del stack, el que usa Prowlarr), que pasa el reto de Cloudflare: `POST http://<IP de flaresolverr>:8191/v1` con `{"cmd":"request.get","url":…}` devuelve el HTML. Lo hace `vinilo/discogs-tienda.py`, que saca precio, estado y enlace de cada anuncio:
+
+```bash
+python3 -I vinilo/discogs-tienda.py --lp ElArticoDiscos "J.J. Cale" "Mike Oldfield"      # --lp: sin singles de 7"
+```
+
+- La web busca en todo el texto del anuncio (créditos, notas): el script se queda con los anuncios cuyo **artista** contiene lo buscado.
+- Devuelve como máximo 250 anuncios por búsqueda (avisa si llega): con artistas muy vendidos (U2) se queda corta.
+- Cada búsqueda tarda unos segundos; el script espera 2 s entre una y otra.
+
+### Tiendas de A Coruña
+
+| Tienda (usuario) | Web | Inventario |
+|---|---|---|
+| Galleta Music Shop (`GALLETAMUSICSHOP`) | https://www.discogs.com/es/seller/GALLETAMUSICSHOP/profile | ~58.000 anuncios (2026-11): muchos singles de 7″ y promos españolas; LP sobre todo de segunda mano, baratos |
+| El Ártico Discos (`ElArticoDiscos`) | https://www.discogs.com/es/seller/ElArticoDiscos/profile | ~68.000 anuncios (2026-11): LP en buen estado (NM/VG+), muchos a 12–18 € |
+
 ## Trampas
 
 - **La lista de deseos tarda ~1 min en reflejar los cambios**: justo después de un `PUT`/`DELETE`, el `GET` da un recuento a medias. Esperar antes de comprobar.
 - `marketplace/stats` da el precio **mínimo mundial, de cualquier estado y sin envío**. La API no devuelve los anuncios de una edición ni los portes.
-- La web del mercado (`discogs.com/sell/...`) devuelve 403 de Cloudflare tanto a `curl` como a WebFetch: el detalle de vendedores, estado y portes lo mira Hugo en el navegador.
+- La web (`discogs.com/sell/...`, `/seller/...`) devuelve 403 de Cloudflare a `curl` y a WebFetch; se entra con FlareSolverr (ver «Buscar en una tienda»). Los portes los mira Hugo en el navegador.
+- El inventario de otro vendedor (`/users/<tienda>/inventory`) no admite buscar (solo `sort`, `sort_order` y paginar) y corta en 100 páginas (*«Pagination above 100 disabled for inventories besides your own»*): en tiendas grandes no vale para buscar artistas.
 - La nota (`/rating`) valora sobre todo el disco, no el prensaje. La API no expone las reseñas.
 - `basic_information.year` de una release puede ser `0` (año desconocido).
 
