@@ -422,6 +422,19 @@ qué disco y qué canción suenan:
     y la portada como imagen. Se refresca con **cada canción** (~3 s de
     Jellyfin). Hasta el 2026-11-08 era el disco, pero la canción es lo fiable
     (la da Shazam; el disco es una deducción) y lo útil (pedido de Hugo).
+  - **Créditos de la pista** (desde 2026-11-18, pedido de Hugo):
+    `creditos()` en `reconocer.py` pide a MusicBrainz la edición elegida
+    con sus relaciones (`recording-level-rels work-level-rels`, una
+    petición por edición, en caché) y saca de la pista: posición («A3»),
+    música, letra, arreglos, producción (la del disco si la pista no tiene;
+    nunca la ejecutiva), hasta 6 músicos con su instrumento (traducidos los
+    comunes) y el sello. Si la edición elegida no tiene créditos (muchas no
+    los tienen), prueba hasta dos más del mismo disco, las de vinilo antes.
+    Van en `creditos` de `vinilo-tema.json` y salen en la descripción de la
+    guía («Cara A, pista 3 de «Aidalai» (1991, Ariola). Música y letra: …
+    Producción: …») y, música, letra y producción, en el panel. El género
+    de Shazam (`genero`) va como segunda `<category>` en la guía. Se piden
+    en `preparar` (con la parrilla, un solo refresco) y al anticipar.
   - **Parrilla del resto de la cara** (desde 2026-11-18, pedido de Hugo):
     sabido el disco, al prever la siguiente (`Sesion.siguiente`, la misma
     edición que vota la anticipación) `reconocer.py` (`programar`) añade a
@@ -430,7 +443,7 @@ qué disco y qué canción suenan:
     duraciones de MusicBrainz y `HUECO_GUIA` = 3 s entre pistas), más `tras`:
     «Fin de la cara A» (toca la vuelta) o «Fin del disco», bloque de 10 min.
     `video.sh` lo escribe como **un solo programa hasta el fin de la cara**:
-    título, la que suena; descripción, «Después: 20:27 Naturaleza muerta ·
+    título, la que suena; descripción, los créditos y «Después: 20:27 Naturaleza muerta ·
     20:32 1917 · 20:36 fin de la cara A» (hora local). Se probó un programa
     por canción (como una parrilla de tele) y se descartó el mismo día: la
     rejilla de Jellyfin no deja leer programas de ~5 min. Si falta la

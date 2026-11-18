@@ -207,6 +207,7 @@ def interpretar(resultado):
         "sello": meta.get("Label", ""),
         "portada": portada,
         "shazam": tr.get("url", ""),
+        "genero": (tr.get("genres") or {}).get("primary", ""),
     }
 
 
@@ -337,6 +338,97 @@ def listas_de(rgid):
         if len(_listas) > 50:
             _listas.pop(next(iter(_listas)))
     return _listas[rgid]
+
+
+_ediciones = {}   # id de edición -> release de MusicBrainz con créditos
+
+# Instrumentos más comunes en castellano (MusicBrainz los da en inglés).
+INSTRUMENTOS = {
+    "guitar": "guitarra", "electric guitar": "guitarra eléctrica", "acoustic guitar": "guitarra acústica",
+    "bass guitar": "bajo", "bass": "bajo", "electric bass guitar": "bajo", "double bass": "contrabajo",
+    "drums (drum set)": "batería", "drums": "batería", "percussion": "percusión",
+    "piano": "piano", "keyboard": "teclados", "synthesizer": "sintetizador", "organ": "órgano",
+    "Hammond organ": "órgano Hammond", "saxophone": "saxo", "tenor saxophone": "saxo tenor",
+    "alto saxophone": "saxo alto", "trumpet": "trompeta", "trombone": "trombón", "violin": "violín",
+    "cello": "violonchelo", "flute": "flauta", "harmonica": "armónica", "strings": "cuerdas",
+    "lead vocals": "voz", "background vocals": "coros", "vocal": "voz", "choir vocals": "coro",
+    "programming": "programación",
+}
+
+
+def _anadir(dic, clave_, nombre):
+    if nombre and nombre not in dic.setdefault(clave_, []):
+        dic[clave_].append(nombre)
+
+
+def creditos_en(release, titulo):
+    """Créditos de la pista `titulo` en una edición: {pista, musica, letra,
+    arreglos, produccion, musicos} (listas de nombres; musicos con su
+    instrumento), o {} si la pista no está o no tiene ninguno."""
+    pista = next((t for m in release.get("media", []) for t in m.get("tracks", [])
+                  if clave(t.get("title")) == clave(titulo)), None)
+    if not pista:
+        return {}
+    c = {}
+    for r in (pista.get("recording") or {}).get("relations", []):
+        tipo, nombre, attrs = r.get("type"), (r.get("artist") or {}).get("name"), r.get("attributes") or []
+        if tipo == "producer" and "executive" not in attrs:
+            _anadir(c, "produccion", nombre)
+        elif tipo in ("instrument", "vocal") and nombre:
+            que = ", ".join(INSTRUMENTOS.get(a, a) for a in attrs if a not in ("additional", "guest", "solo")) \
+                or ("voz" if tipo == "vocal" else "")
+            _anadir(c, "musicos", f"{nombre} ({que})" if que else nombre)
+        elif tipo == "performance":
+            for w in (r.get("work") or {}).get("relations", []):
+                n = (w.get("artist") or {}).get("name")
+                if w.get("type") in ("composer", "writer"):
+                    _anadir(c, "musica", n)
+                elif w.get("type") == "lyricist":
+                    _anadir(c, "letra", n)
+                elif w.get("type") in ("arranger", "orchestrator"):
+                    _anadir(c, "arreglos", n)
+        elif tipo in ("arranger", "orchestrator", "instrument arranger"):
+            _anadir(c, "arreglos", nombre)
+    if c and "produccion" not in c:
+        # Sin producción en la grabación: la del disco (sin la ejecutiva).
+        for r in release.get("relations", []):
+            if r.get("type") == "producer" and "executive" not in (r.get("attributes") or []):
+                _anadir(c, "produccion", (r.get("artist") or {}).get("name"))
+    if not c:
+        return {}
+    c["musicos"] = c.get("musicos", [])[:6]
+    if not c["musicos"]:
+        del c["musicos"]
+    c["pista"] = pista.get("number") or ""
+    sellos = [li["label"]["name"] for li in release.get("label-info", []) if (li.get("label") or {}).get("name")]
+    if sellos:
+        c["sello"] = sellos[0]
+    return c
+
+
+def creditos(sesion, titulo):
+    """Créditos de la canción en el disco de la sesión: primero la edición
+    elegida y, si ahí no hay (muchas ediciones no tienen créditos en
+    MusicBrainz), hasta dos más del mismo disco, las de vinilo antes. Una
+    petición por edición, que se guarda."""
+    if not (sesion.disco and sesion.candidatos):
+        return {}
+    rgid = sesion.disco[0]
+    elegida = elegir(sesion.candidatos)
+    orden = sorted((k for k, v in sesion.candidatos.items() if v["grupo"] == rgid),
+                   key=lambda k: (sesion.candidatos[k] is not elegida, not sesion.candidatos[k]["vinilo"],
+                                  sesion.candidatos[k]["fecha"]))
+    for rel in orden[:3]:
+        if rel not in _ediciones:
+            _ediciones[rel] = _mb_get(f"{MB_RELEASES}/{rel}?" + urllib.parse.urlencode(
+                {"inc": "recordings artist-rels recording-level-rels work-rels work-level-rels labels",
+                 "fmt": "json"}))
+            if len(_ediciones) > 30:
+                _ediciones.pop(next(iter(_ediciones)))
+        c = creditos_en(_ediciones[rel], titulo)
+        if c:
+            return c
+    return {}
 
 
 def rango(e):
@@ -690,16 +782,38 @@ async def main():
     asyncio.create_task(animar())
     log(f"Reconocedor en marcha: {MOUNT}, cada {INTERVALO} s mientras suene.")
 
+    async def poner_creditos(tema, escribir=True):
+        """Compositor, letrista, producción... (MusicBrainz) en el tema, para
+        la guía de Jellyfin y el panel. Sin ellos, el tema sigue igual."""
+        if not tema or tema.get("creditos"):
+            return
+        try:
+            c = await asyncio.to_thread(creditos, sesion, tema["cancion"])
+        except Exception as e:  # MusicBrainz caído: sin créditos
+            log(f"AVISO: no pude sacar los créditos ({type(e).__name__}: {e}).")
+            return
+        if c:
+            tema["creditos"] = c
+            if c.get("sello") and not tema.get("sello"):
+                tema["sello"] = c["sello"]
+            if escribir:
+                escribir_tema(tema)
+            log(f"Créditos: {', '.join(f'{k} {len(v)}' for k, v in c.items() if isinstance(v, list))}.")
+
     async def preparar():
         """Prevé la siguiente canción y deja su letra en la caché."""
         nonlocal prediccion
         prediccion = None
+        # Créditos y parrilla se escriben juntos: un solo refresco de la guía.
+        await poner_creditos(actual, escribir=False)
         try:
             p = await asyncio.to_thread(sesion.siguiente)
         except Exception as e:  # MusicBrainz caído: sin anticipación
             log(f"AVISO: no pude prever la siguiente ({type(e).__name__}: {e}).")
-            return
+            p = None
         if not p:
+            if actual:
+                escribir_tema(actual)
             return
         p["de"] = clave_de(actual)
         p["artista"] = p["artista"] or actual["artista"]
@@ -736,6 +850,7 @@ async def main():
         if not p["vuelta"]:
             programar(tema, sincro, p["dur"], p["cara"][1:], p["tras"], p["lado"])
         pantalla.quitar_letra()
+        await poner_creditos(tema)
         letra = await asyncio.to_thread(buscar_letra, tema, "")
         if letra:
             pantalla.letra, pantalla.sincro, pantalla.confirmada = letra, sincro, True

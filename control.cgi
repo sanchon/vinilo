@@ -99,6 +99,12 @@ if [ ! -f "$PAUSA" ] && [ "$emision" = "Activa" ] && [ -s "$TEMA" ]; then
         + "<p class=\"cancion\">\(.cancion|@html)</p>"
         + "<p class=\"artista\">\(.artista // ""|@html)</p>"
         + "<p class=\"album\">\(.album // ""|@html)\(if (.ano // "") != "" then " · " + (.ano|@html) else "" end)</p>"
+        + ((.creditos // {}) as $c | [
+              (if ($c.musica // []) != [] and $c.musica == $c.letra then "Música y letra: " + ($c.musica | join(", "))
+               else (if ($c.musica // []) != [] then "Música: " + ($c.musica | join(", ")) else empty end),
+                    (if ($c.letra // []) != [] then "Letra: " + ($c.letra | join(", ")) else empty end) end),
+              (if ($c.produccion // []) != [] then "Producción: " + ($c.produccion | join(", ")) else empty end)
+           ] | if length > 0 then "<p class=\"creditos\">\(join(" · ")|@html)</p>" else "" end)
         + "</div>"' "$TEMA" 2>/dev/null || true)
 fi
 
@@ -133,6 +139,7 @@ cat <<HTML
   .tema { margin:0 0 22px; }
   .tema img { width:100%; border-radius:10px; display:block; margin-bottom:12px; }
   .tema p { margin:0; }
+  .tema .creditos { margin-top:8px; font-size:.85em; opacity:.75; }
   .cancion { font-size:1.15rem; font-weight:600; }
   .artista { color:#c9c9d2; }
   .album { color:#8a8a95; font-size:.85rem; }
