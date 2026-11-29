@@ -191,7 +191,8 @@ def guardar_grupo(tmp_flac: Path, dir_album: Path, disco: Disco, canciones: list
     e["rgid"], e["release_id"] = disco.rgid, disco.release_id
     en_uso = {p["fichero"] for p in e["pistas"].values()}
     for viejo in viejos - en_uso:
-        (dir_album / viejo).unlink(missing_ok=True)
+        for f in (viejo, Path(viejo).with_suffix(".lrc").name, Path(viejo).with_suffix(".txt").name):
+            (dir_album / f).unlink(missing_ok=True)
     _escribir_estado(dir_album, e)
     return destino
 

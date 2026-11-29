@@ -36,7 +36,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from grabar import aviso
+from grabar import aviso, letras
 from grabar import biblioteca as bib
 from grabar.caras import _letra, _pistas_en_vinilo, clave, identificar
 from grabar.cortador import BYTES_POR_S, Cortador
@@ -134,6 +134,8 @@ class Deps:
     codificador: Callable[[Path], object] = Codificador
     extraer: Callable[[Path, float, float, Path], None] = extraer
     avisar_vuelta: Callable[[str, str], bool] | None = None   # webhook de HA (aviso.py)
+    # letras.buscar(artista, título, álbum, segundos) -> (texto, extensión) | None
+    letra: Callable[[str, str, str, float | None], tuple[str, str] | None] | None = None
     en_segundo_plano: Callable[[Callable[[], None]], None] = \
         lambda f: threading.Thread(target=f, daemon=True).start()
 
@@ -508,6 +510,7 @@ class Grabador:
             self.d.extraer(toma["flac"], w0 + gr.inicio, w0 + gr.fin, tmp)
             destino = bib.guardar_grupo(tmp, dir_album, disco, cans, titulo, gr.confianza,
                                         toma["nombre"], portada or None)
+            self._letra(destino, cans, disco)
             if not self.d.avisar(destino):
                 self.d.log("aviso a Jellyfin fallido (lo verá en su próximo escaneo)")
             cuenta["guardadas"] += 1
@@ -519,6 +522,16 @@ class Grabador:
                 self._sustituida(posiciones, dir_album)
         self.ultimo = {"rgid": rgid, "artista": disco.artista, "album": disco.album}
         return disco.album
+
+    def _letra(self, destino: Path, cans: list[dict], disco: bib.Disco) -> None:
+        """La letra junto a la canción (solo si va sola en su fichero)."""
+        if self.d.letra is None or len(cans) != 1:
+            return
+        c = cans[0]
+        letra = self.d.letra(c.get("artista") or disco.artista, c["titulo"], disco.album,
+                             c.get("duracion"))
+        if letra:
+            destino.with_suffix(letra[1]).write_text(letra[0], encoding="utf-8")
 
     def _limpiar_tomas(self) -> None:
         ahora = self.d.ahora().timestamp()
@@ -615,7 +628,8 @@ def main() -> None:                                          # pragma: no cover 
                 reconocidas=lambda: _leer_registro(reconocidas),
                 lector=lambda: LectorIcecast(stream),
                 ediciones=musicbrainz.ediciones, portada=_portada, avisar=avisar,
-                avisar_vuelta=(lambda t, m: aviso.enviar(url_aviso, t, m)) if url_aviso else None)
+                avisar_vuelta=(lambda t, m: aviso.enviar(url_aviso, t, m)) if url_aviso else None,
+                letra=letras.buscar)
     grabador = Grabador(deps, raiz, control, datos)
 
     latido = datos / "latido"

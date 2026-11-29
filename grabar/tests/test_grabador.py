@@ -142,6 +142,7 @@ class Mundo:
         self.control.mkdir()
         self.lineas, self.avisos, self.estados_json, self.vueltas = [], [], [], []
         self.webhook_ok = True
+        self.letras = []                # (artista, título, álbum, segundos) pedidas a LrcLib
         self.en_fondo = False           # ¿se está ejecutando algo «en segundo plano»?
         self.eds_en_toma = []           # llamadas a ediciones con la toma abierta y fuera del fondo
 
@@ -161,9 +162,13 @@ class Mundo:
                       portada=lambda url: PORTADA,
                       avisar=lambda ruta: self.avisos.append(ruta) or True,
                       ahora=self.guion.ahora, dormir=self.guion.dormir, log=self.lineas.append,
-                      avisar_vuelta=self._vuelta)
+                      avisar_vuelta=self._vuelta, letra=self._letra)
         self.grabador = g.Grabador(deps, self.raiz, self.control, self.datos)
         self.grabador.arrancar()
+
+    def _letra(self, artista, titulo, album, segundos):
+        self.letras.append((artista, titulo, album, segundos))
+        return None if titulo == "Tres" else (f"[00:01.00] {titulo}", ".lrc")
 
     def _vuelta(self, titulo, mensaje):
         self.vueltas.append((self.guion.pos / BYTES_POR_S, titulo, mensaje))
@@ -438,3 +443,13 @@ def test_offset_equivocado_tras_la_vuelta(tmp_path):
     b[0] = (b[0][0], "m", dict(b[0][2], _mal=-12))
     m = Mundo(tmp_path, cara(CARA_A) + [(30, "s", None)] + b + [(50, "s", None)]).correr()
     assert m.ficheros() == [f"{n:02d} {t}.flac" for n, t in enumerate(CARA_A + CARA_B, 1)]
+
+
+def test_letras_junto_a_cada_cancion(tmp_path):
+    m = Mundo(tmp_path, [(5, "s", None)] + cara(CARA_A[:3]) + [(5, "s", None)]
+              + cara(CARA_A[3:], hueco=0) + [(50, "s", None)]).correr()
+    lrc = sorted(p.name for p in m.album.glob("*.lrc"))
+    assert lrc == ["01 Uno.lrc", "02 Dos.lrc"]          # Tres no tiene; Cuatro y Cinco van juntas
+    assert (m.album / "01 Uno.lrc").read_text() == "[00:01.00] Uno"
+    assert ("Phil Collins", "Uno", "…But Seriously", S) in m.letras   # con la duración de MusicBrainz
+    assert not [l for l in m.letras if l[1] in ("Cuatro", "Cinco")]

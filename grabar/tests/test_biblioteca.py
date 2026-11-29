@@ -146,3 +146,18 @@ def test_cancion_borrada_desde_jellyfin_vuelve_a_estar_pendiente(tmp_path):
     destino.unlink()
     assert bib.pendientes(d, ["A1"], False)
     assert bib.posiciones_grabadas(d) == []
+
+
+def test_sustituir_borra_tambien_la_letra_vieja(tmp_path):
+    d = bib.carpeta(tmp_path, DISCO, datetime(2026, 11, 29))
+    junto = bib.guardar_grupo(flac(tmp_path / ".trabajo" / "1.flac"), d, DISCO, A[:2],
+                              "Hang In Long Enough / That’s Just the Way It Is", "sin_corte", "t1", None)
+    sola = d / "01 Hang In Long Enough.flac"
+    vieja = bib.guardar_grupo(flac(tmp_path / ".trabajo" / "0.flac"), d, DISCO, A[:1],
+                              "Hang In Long Enough", "alta", "t0", None)
+    assert vieja == sola
+    vieja.with_suffix(".lrc").write_text("x")
+    # La vuelve a sustituir otra toma con otro nombre de fichero (el grupo).
+    bib.guardar_grupo(flac(tmp_path / ".trabajo" / "2.flac"), d, DISCO, A[:2],
+                      "Hang In Long Enough / That’s Just the Way It Is", "sin_corte", "t2", None)
+    assert not sola.exists() and not sola.with_suffix(".lrc").exists()
