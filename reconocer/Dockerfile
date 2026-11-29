@@ -10,5 +10,5 @@ RUN apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-co
 RUN pip install --no-cache-dir --disable-pip-version-check --root-user-action=ignore \
         shazamio==0.9.0 shazamio_core==2.0.0 pillow==13.0.0
 COPY img/sonando.png /app/sonando.png
-COPY reconocer/reconocer.py reconocer/ficha.py reconocer/letra.py /app/
+COPY reconocer/reconocer.py reconocer/ficha.py reconocer/letra.py reconocer/registro.py /app/
 CMD ["python", "-I", "-u", "/app/reconocer.py"]

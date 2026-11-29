@@ -381,6 +381,8 @@ Jellyfin no sabría autenticarse.
 
 ## Reconocimiento (Shazam)
 
+**Registro para el grabador** (`reconocer/registro.py`, desde 2026-11-29): cada respuesta de Shazam que reconoce una canción añade una línea a `/opt/dockerapps/homepage-status/vinilo-reconocidas.jsonl` con `captura` (hora en que empezó a recibirse el trozo), `offset` (segundo de la canción en que empieza el trozo), canción y artista según Shazam y el disco deducido en ese momento. Las anticipaciones no se escriben. Se recorta a 7 días al arrancar. Lo lee `vinilo-grabar` para saber qué sonó y cuándo empezó cada canción ([`grabar/README.md`](grabar/README.md)). Tests: `docker run --rm -v ~/microserver/vinilo/reconocer:/r -w /r vinilo-grabar-test python -m pytest -q -p no:cacheprovider tests`.
+
 Desde el 2026-11-07, `vinilo-reconocer` (`reconocer/reconocer.py`, Python +
 **shazamio**, la API interna de Shazam: **no oficial**, decisión de Hugo;
 puede dejar de funcionar sin aviso y el resto del vinilo sigue igual) dice

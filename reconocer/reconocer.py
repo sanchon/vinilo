@@ -62,6 +62,7 @@ from shazamio import Shazam
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ficha  # noqa: E402
 import letra as lrc  # noqa: E402
+import registro  # noqa: E402
 
 ICECAST = os.environ.get("VINILO_ICECAST", "icecast:8000")
 MOUNT = os.environ.get("VINILO_MOUNT", "/vinilo.mp3")
@@ -74,6 +75,8 @@ FICHA = os.environ.get("VINILO_FICHA", "/fondo/actual.png")
 INTERVALO = int(os.environ.get("VINILO_RECONOCER_SEG", "120"))
 # Cambios de pista que detecta el capturador (silencedetect): "<epoch> <s>".
 PISTA = os.environ.get("VINILO_PISTA", "/estado/vinilo-pista")
+# Lo que Shazam reconoce de verdad, para vinilo-grabar (registro.py).
+RECONOCIDAS = os.environ.get("VINILO_RECONOCIDAS", "/estado/vinilo-reconocidas.jsonl")
 # Segundos de canción nueva antes de coger el trozo (que dura CLIP).
 RETARDO_PISTA = 8
 # Una zona muy baja dentro de una canción puede dar varios "huecos" seguidos:
@@ -762,6 +765,7 @@ def cuando_anticipar(prediccion, sincro, actual, pista):
 
 
 async def main():
+    registro.recortar(RECONOCIDAS)
     shazam = Shazam()
     sesion = Sesion()
     actual = {}            # último tema publicado
@@ -1045,6 +1049,12 @@ async def main():
                     prediccion = None
                 else:
                     await preparar()
+            if tema is not None:
+                # Registro para vinilo-grabar: lo que Shazam acaba de reconocer
+                # (nunca una anticipación) y el disco ya deducido. Solo añade:
+                # no cambia nada de lo de arriba.
+                registro.anotar(RECONOCIDAS, registro.linea(
+                    time.time() - (time.monotonic() - t0), offset_de(resultado), tema, actual))
 
         await asyncio.sleep(SONDEO)
 
