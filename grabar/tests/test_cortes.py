@@ -147,3 +147,34 @@ def test_vuelta_con_chasquidos_es_un_solo_silencio():
     grupos = cortar(pistas(["A1", "A2", "A3", "B1", "B2", "B3"]), anclas, sil, dur)
     assert resumen(grupos) == [([i], "alta", "ok", True) for i in range(6)]
     assert abs(grupos[2].fin - (a + 2)) < 0.01 and abs(grupos[3].inicio - (b - 2)) < 0.01
+
+
+def test_anclas_desplazadas_tras_la_vuelta_se_corta_en_la_vuelta():
+    # …But Seriously, 2026-11-29: Shazam dio para B1 un inicio 44 s tarde
+    # (lejos de cualquier silencio). Lo que Shazam oyó sí es seguro: el
+    # último trozo de A3 está dentro de A3 y el primero de B1 dentro de B1,
+    # así que el corte es el silencio de la vuelta, que está entre los dos.
+    inicios, sil, dur = toma([3, 3, 70, 3, 3])
+    anclas = [(0, inicios[0]), (1, inicios[1]), (2, inicios[2]), (3, inicios[3] + 44),
+              (4, inicios[4]), (5, inicios[5])]
+    oidos = [(i, inicios[i] + 100) for i in range(6)]
+    grupos = cortar(pistas(["A1", "A2", "A3", "B1", "B2", "B3"]), anclas, sil, dur, oidos)
+    assert [g.indices for g in grupos] == [[i] for i in range(6)]
+    assert all(g.guardar and g.motivo == "ok" for g in grupos)
+    assert grupos[3].confianza == "media"
+    a, b = sil[3]
+    assert abs(grupos[2].fin - (a + 2)) < 0.01 and abs(grupos[3].inicio - (b - 2)) < 0.01
+
+
+def test_el_corte_no_salta_por_encima_de_lo_oido():
+    # Con el inicio previsto de B1 6 s antes del silencio B1/B2, ese
+    # silencio no vale: tiene que estar antes del primer trozo oído de B1.
+    inicios, sil, dur = toma([3, 3, 70, 3, 3])
+    anclas = [(0, inicios[0]), (2, inicios[2]), (3, inicios[4] - 6), (4, inicios[4]),
+              (5, inicios[5])]
+    oidos = [(0, inicios[0] + 50), (2, inicios[2] + 50), (3, inicios[3] + 30),
+             (4, inicios[4] + 50), (5, inicios[5] + 50)]
+    grupos = cortar(pistas(["A1", "A2", "A3", "B1", "B2", "B3"]), anclas, sil, dur, oidos)
+    assert [g.indices for g in grupos] == [[i] for i in range(6)]
+    a, b = sil[3]
+    assert abs(grupos[3].inicio - (b - 2)) < 0.01

@@ -435,8 +435,9 @@ class Grabador:
             if not pasadas or i < ultimo or otra_vez:
                 visto = {}
                 pasadas.append({"rgid": rgid, "cara": cara, "release": release, "linea": l,
-                                "anclas": [], "primer_t": t, "ultimo_t": t, "eds": eds,
+                                "anclas": [], "oidos": [], "primer_t": t, "ultimo_t": t, "eds": eds,
                                 "oidas": oidas})
+            pasadas[-1]["oidos"].append((i, l["_t"]))
             if l.get("offset") is not None:
                 pasadas[-1]["anclas"].append((i, t))
                 visto.setdefault(i, t)
@@ -464,13 +465,15 @@ class Grabador:
             if misma is not None:
                 cara, disco.release_id = misma, guardada
                 claves = [clave(c["titulo"]) for c in cara.canciones]
-                seg["anclas"] = [(claves.index(clave(seg["cara"].canciones[i]["titulo"])), t)
-                                 for i, t in seg["anclas"]
-                                 if clave(seg["cara"].canciones[i]["titulo"]) in claves]
+                for k in ("anclas", "oidos"):
+                    seg[k] = [(claves.index(clave(seg["cara"].canciones[i]["titulo"])), t)
+                              for i, t in seg[k]
+                              if clave(seg["cara"].canciones[i]["titulo"]) in claves]
 
         sil = [(max(a, w0) - w0, min(b, w1) - w0) for a, b in silencios if b > w0 and a < w1]
         anclas = [(i, t - w0) for i, t in seg["anclas"]]
-        grupos = cortar(cara.canciones, anclas, sil, w1 - w0)
+        oidos = [(i, t - w0) for i, t in seg["oidos"]]
+        grupos = cortar(cara.canciones, anclas, sil, w1 - w0, oidos)
         regrabar = self._regrabar(rgid)
         portada = None
         for gr in grupos:

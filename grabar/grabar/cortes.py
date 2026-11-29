@@ -17,6 +17,10 @@ de la toma (``Cortador.silencios``).
    golpe de la aguja al dar la vuelta) cuentan como uno solo.
 4. Bordes: el primer grupo empieza al final del silencio previo (o en 0); el
    último acaba al empezar el silencio final (o al final de la toma).
+   El corte siempre cae entre el último trozo que Shazam oyó de una pista y
+   el primero de la siguiente; si no hay silencio a ±8 s del inicio previsto
+   (offset de Shazam equivocado), vale el silencio más largo entre ambos
+   (confianza media).
 5. Cada grupo se compara con la suma de sus duraciones: más corto de
    max(5 s, 3 %) es una canción a medias y no se guarda.
 """
@@ -34,6 +38,7 @@ FRONTERA_S = 8.0
 ALTA_S = 3.0
 BORDE_LIMPIO_S = 3.0
 MARGEN_S = 2.0          # en un silencio largo (vuelta del disco), cada lado se queda con 2 s
+OIDO_TOL_S = 1.0        # margen del desfase entre streams al comparar con lo oído
 JUNTAR_S = 2.0          # silencios separados por ≤2 s de ruido (chasquidos, la aguja al bajar) son uno
 
 
@@ -96,7 +101,9 @@ def _tolerancia(ref: float) -> float:
 
 
 def cortar(canciones: list[dict], anclas: list[Ancla], silencios: list[tuple[float, float]],
-           duracion: float) -> list[Grupo]:
+           duracion: float, oidos: list[Ancla] | None = None) -> list[Grupo]:
+    """*oidos*: (índice, segundo de la toma) de cada trozo que Shazam reconoció
+    (el principio del trozo, que está seguro dentro de esa pista)."""
     if not anclas or not canciones:
         return []
     silencios = _juntar(silencios)
@@ -104,6 +111,7 @@ def cortar(canciones: list[dict], anclas: list[Ancla], silencios: list[tuple[flo
     dur = [float(c.get("duracion") or 0.0) for c in canciones]
     d = _desfase(anclas, silencios)
     anclas = [(i, t + d) for i, t in anclas]
+    oidos = [(i, t + d) for i, t in oidos] if oidos else []
     inicio = _inicios(n, dur, anclas)
     anclados = sorted({i for i, _ in anclas})
 
@@ -120,8 +128,21 @@ def cortar(canciones: list[dict], anclas: list[Ancla], silencios: list[tuple[flo
     for i, j in zip(dentro, dentro[1:]):
         if j != i + 1:
             continue
-        cand = [(s, _distancia(inicio[j], s)) for s in silencios]
+        # El corte está entre lo último oído de i y lo primero oído de j.
+        lo = max((t for k, t in oidos if k <= i), default=None)
+        hi = min((t for k, t in oidos if k >= j), default=None)
+
+        def entre(s, lo=lo, hi=hi) -> bool:
+            return (lo is None or s[0] >= lo - OIDO_TOL_S) and (hi is None or s[1] <= hi + OIDO_TOL_S)
+
+        cand = [(s, _distancia(inicio[j], s)) for s in silencios if entre(s)]
         cand = [(s, x) for s, x in cand if x <= FRONTERA_S]
+        if not cand and lo is not None and hi is not None:
+            # Inicio previsto sin silencio cerca (Shazam se equivocó de
+            # offset): el silencio más largo entre lo oído de una y de otra.
+            entre_ambas = [s for s in silencios if entre(s)]
+            if entre_ambas:
+                cand = [(max(entre_ambas, key=lambda s: s[1] - s[0]), FRONTERA_S)]
         if cand:
             (a, b), x = min(cand, key=lambda c: c[1])
             margen = min((b - a) / 2, MARGEN_S)

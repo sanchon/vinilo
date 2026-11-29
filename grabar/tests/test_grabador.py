@@ -86,7 +86,7 @@ class Guion:
                 cuando = inicio / BYTES_POR_S + min(5.0, s / 2)
                 self.lineas.append((int(cuando * BYTES_POR_S), dict(
                     cn, captura=(T0 + timedelta(seconds=cuando)).strftime("%Y-%m-%dT%H:%M:%S.%f%z"),
-                    offset=min(5.0, s / 2))))
+                    offset=min(5.0, s / 2) + cn.get("_mal", 0))))
             self.estados.append((inicio, "En silencio" if tipo == "s" else "Sonando"))
         self.pos, self.emision, self.lectores, self.abiertos = 0, emision, 0, 0
         self.pausa_en, self.paradas, self.sin_registro = None, [], False
@@ -429,3 +429,12 @@ def test_musicbrainz_nunca_frena_la_lectura(tmp_path):
     m = Mundo(tmp_path, cara(CARA_A) + [(20, "s", None)] + cara(CARA_B) + [(60, "s", None)]).correr()
     assert m.eds_en_toma == []
     assert len(m.vueltas) == 2 and len(m.ficheros()) == 10
+
+
+def test_offset_equivocado_tras_la_vuelta(tmp_path):
+    # Shazam da para B1 un inicio 12 s tarde (…But Seriously, 2026-11-29):
+    # aun así se corta en la vuelta y no se juntan A5 y B1.
+    b = cara(CARA_B)
+    b[0] = (b[0][0], "m", dict(b[0][2], _mal=-12))
+    m = Mundo(tmp_path, cara(CARA_A) + [(30, "s", None)] + b + [(50, "s", None)]).correr()
+    assert m.ficheros() == [f"{n:02d} {t}.flac" for n, t in enumerate(CARA_A + CARA_B, 1)]
