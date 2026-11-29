@@ -140,14 +140,20 @@ class Mundo:
         self.raiz, self.control, self.datos = tmp_path / "vinilos", tmp_path / "control", \
             tmp_path / "datos"
         self.control.mkdir()
-        self.lineas, self.avisos, self.estados_json = [], [], []
+        self.lineas, self.avisos, self.estados_json, self.vueltas = [], [], [], []
+        self.webhook_ok = True
         deps = g.Deps(estado=self.guion.estado, reconocidas=self.guion.reconocidas,
                       lector=self.guion.lector, ediciones=lambda rgid: EDICIONES[rgid],
                       portada=lambda url: PORTADA,
                       avisar=lambda ruta: self.avisos.append(ruta) or True,
-                      ahora=self.guion.ahora, dormir=self.guion.dormir, log=self.lineas.append)
+                      ahora=self.guion.ahora, dormir=self.guion.dormir, log=self.lineas.append,
+                      avisar_vuelta=self._vuelta)
         self.grabador = g.Grabador(deps, self.raiz, self.control, self.datos)
         self.grabador.arrancar()
+
+    def _vuelta(self, titulo, mensaje):
+        self.vueltas.append((self.guion.pos / BYTES_POR_S, titulo, mensaje))
+        return self.webhook_ok
 
     def correr(self, extra=5):
         for _ in range(200000):
@@ -351,3 +357,52 @@ def test_arranque_vacia_trabajo(tmp_path):
     (tmp_path / "vinilos" / ".trabajo" / "viejo.flac").write_bytes(b"x")
     m = Mundo(tmp_path, [(1, "s", None)])
     assert not list((m.raiz / ".trabajo").iterdir())
+
+
+# --- Aviso para darle la vuelta -------------------------------------------------
+
+def _fin_musica(tramos):
+    return sum(t[0] for t in tramos)
+
+
+def test_aviso_al_acabar_la_cara(tmp_path):
+    tramos = cara(CARA_A)
+    m = Mundo(tmp_path, tramos + [(60, "s", None)]).correr()
+    assert len(m.vueltas) == 1
+    cuando, titulo, mensaje = m.vueltas[0]
+    assert (titulo, mensaje) == ("Vinilo", "Se ha acabado la cara A de …But Seriously: dale la vuelta")
+    assert 9 <= cuando - _fin_musica(tramos) <= 12          # a los 10 s de silencio
+
+
+def test_aviso_de_la_ultima_cara(tmp_path):
+    m = Mundo(tmp_path, cara(CARA_A) + [(20, "s", None)] + cara(CARA_B) + [(60, "s", None)]).correr()
+    assert [v[2] for v in m.vueltas] == [
+        "Se ha acabado la cara A de …But Seriously: dale la vuelta",
+        "Se ha acabado …But Seriously (cara B)"]
+
+
+def test_sin_aviso_a_media_cara(tmp_path):
+    # Aguja levantada en «Tres»: el silencio cae lejos del fin de la cara.
+    tramos = cara(CARA_A[:2]) + [(3, "s", None), (8, "m", cancion("Tres")), (60, "s", None)]
+    m = Mundo(tmp_path, tramos).correr()
+    assert m.vueltas == []
+
+
+def test_un_aviso_por_cara(tmp_path):
+    m = Mundo(tmp_path, cara(CARA_A) + [(40, "s", None)] + cara(CARA_B[:1]) + [(60, "s", None)])
+    m.correr()
+    assert sum("cara A" in v[2] for v in m.vueltas) == 1
+
+
+def test_aviso_disco_desconocido_al_cerrar(tmp_path):
+    m = Mundo(tmp_path, cara(CARA_A[:2]) + [(60, "s", None)])
+    m.guion.sin_registro = True
+    m.correr()
+    assert [v[1:] for v in m.vueltas] == [("Vinilo", "El disco se ha parado")]
+
+
+def test_webhook_caido_no_para_la_grabacion(tmp_path):
+    m = Mundo(tmp_path, cara(CARA_A) + [(60, "s", None)])
+    m.webhook_ok = False
+    m.correr()
+    assert len(m.ficheros()) == 5 and m.log("aviso de dar la vuelta fallido")

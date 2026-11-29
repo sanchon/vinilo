@@ -36,8 +36,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
+from grabar import aviso
 from grabar import biblioteca as bib
-from grabar.caras import _letra, clave, identificar
+from grabar.caras import _letra, _pistas_en_vinilo, clave, identificar
 from grabar.cortador import BYTES_POR_S, Cortador
 from grabar.cortes import cortar
 
@@ -132,6 +133,7 @@ class Deps:
     log: Callable[[str], None] = log
     codificador: Callable[[Path], object] = Codificador
     extraer: Callable[[Path, float, float, Path], None] = extraer
+    avisar_vuelta: Callable[[str, str], bool] | None = None   # webhook de HA (aviso.py)
 
 
 def _mmss(s: float) -> str:
@@ -221,6 +223,10 @@ class Grabador:
                 self._cierra(dato)
                 break
         if self.toma:
+            sa = self.cortador.silencio_actual
+            if sa and sa[1] >= aviso.SILENCIO_S and self.toma["mirado"] != sa[0]:
+                self.toma["mirado"] = sa[0]
+                self._quizas_avisar(sa[0])
             self.toma["sin_consultar"] += len(bloque)
             if self.toma["sin_consultar"] >= CONSULTA_S * BYTES_POR_S:
                 self.toma["sin_consultar"] = 0
@@ -248,7 +254,8 @@ class Grabador:
         nombre = str(int(self.d.ahora().timestamp() * 1000))
         flac = self.tomas / f"{nombre}.flac"
         self.toma = {"nombre": nombre, "flac": flac, "inicio": None, "bytes": 0,
-                     "sin_consultar": 0, "disco": None, "cod": self.d.codificador(flac)}
+                     "sin_consultar": 0, "disco": None, "cod": self.d.codificador(flac),
+                     "mirado": None, "avisadas": set()}
         self.d.log("empieza una toma")
         self._publicar()
 
@@ -275,6 +282,43 @@ class Grabador:
             self.d.log(f"grabando: probablemente {l.get('artista')} — {l.get('album')}")
             self._publicar()
 
+    def _vuelta(self, titulo: str, mensaje: str) -> None:
+        if self.d.avisar_vuelta is None:
+            return
+        if self.d.avisar_vuelta(titulo, mensaje):
+            self.d.log(f"aviso de dar la vuelta: {mensaje}")
+        else:
+            self.d.log("aviso de dar la vuelta fallido (la grabación sigue)")
+
+    def _quizas_avisar(self, t_silencio: float) -> None:
+        """Con 10 s de silencio: ¿se ha acabado una cara? (diseño §7b)."""
+        t = self.toma
+        if t["inicio"] is None:
+            return
+        tramos = [tr for tr in _tramos(self._lineas(t["inicio"], self.d.ahora().timestamp()))
+                  if tr[0]]
+        if not tramos:
+            return
+        rgid, lineas = tramos[-1]
+        try:
+            eds = self.d.ediciones(rgid)
+        except OSError:
+            return
+        pasadas = self._pasadas(rgid, lineas, eds, avisar=False)
+        if not pasadas:
+            return
+        p = pasadas[-1]
+        cara, anclas = p["cara"], p["anclas"]
+        letra = _letra(cara.canciones[max(anclas)[0]]["posicion"])
+        fin = aviso.fin_de_cara(cara.canciones, anclas, letra)
+        if fin is None or t_silencio < fin - aviso.MARGEN_FIN_S or (rgid, letra) in t["avisadas"]:
+            return
+        t["avisadas"].add((rgid, letra))
+        todas = _pistas_en_vinilo(p["release"]) if p["release"] else []
+        ultima = bool(todas) and _letra(todas[-1]["posicion"]) == letra
+        self._vuelta(*aviso.texto(p["linea"].get("album") or p["release"].get("title", ""),
+                                  letra, ultima))
+
     def _cierra(self, motivo: str) -> None:
         toma, self.toma = self.toma, None
         silencios = list(self.cortador.silencios)
@@ -291,6 +335,8 @@ class Grabador:
         cuenta = {"guardadas": 0, "descartadas": 0, "sin_corte": 0}
         album = self._procesar(toma, inicio, duracion, silencios, cuenta)
         resultado = "desconocido" if album is None else ("guardada" if cuenta["guardadas"] else "nada")
+        if album is None and motivo == "silencio":
+            self._vuelta("Vinilo", "El disco se ha parado")
         self.d.log(f"toma cerrada: {cuenta['guardadas']} guardadas, {cuenta['descartadas']} "
                    f"descartadas, {cuenta['sin_corte']} sin corte"
                    + (f" ({album})" if album else " (disco no reconocido)"))
@@ -334,7 +380,7 @@ class Grabador:
             album = self._guardar_segmento(toma, seg, w0, w1, silencios, cuenta)
         return album
 
-    def _pasadas(self, rgid: str, lineas: list[dict], eds: list) -> list[dict]:
+    def _pasadas(self, rgid: str, lineas: list[dict], eds: list, avisar: bool = True) -> list[dict]:
         """Las pasadas de un disco: se parte cuando la aguja vuelve atrás (una
         canción anterior a la última reconocida)."""
         oidas = []
@@ -343,7 +389,8 @@ class Grabador:
                 oidas.append(l["cancion"])
         cara = identificar(eds, oidas)
         if cara is None:
-            self.d.log(f"sin edición en vinilo que case con lo oído ({len(oidas)} canciones)")
+            if avisar:
+                self.d.log(f"sin edición en vinilo que case con lo oído ({len(oidas)} canciones)")
             return []
         release = next((r for r in eds if r.get("id") == cara.release_id), {})
         claves = [clave(c["titulo"]) for c in cara.canciones]
@@ -359,7 +406,7 @@ class Grabador:
             # Pasada nueva si la aguja vuelve atrás: una canción anterior, o la
             # misma que vuelve a empezar (más de media duración después).
             otra_vez = i in visto and t - visto[i] > (cara.canciones[i].get("duracion") or 0) / 2
-            if otra_vez:
+            if otra_vez and avisar:
                 self.d.log(f"{cara.canciones[i]['posicion']} {cara.canciones[i]['titulo']} "
                            "suena otra vez (aguja atrás): la cuento aparte")
             if not pasadas or i < ultimo or otra_vez:
@@ -532,6 +579,7 @@ def main() -> None:                                          # pragma: no cover 
     url = os.environ.get("VINILO_GRABAR_JELLYFIN_URL", "")
     clave_jf = os.environ.get("VINILO_GRABAR_JELLYFIN_KEY", "")
     jf_raiz = os.environ.get("VINILO_GRABAR_JELLYFIN_RAIZ", "/media/vinilos").rstrip("/")
+    url_aviso = os.environ.get("VINILO_GRABAR_AVISO_URL", "")
 
     def avisar(ruta: Path) -> bool:
         return bool(url and clave_jf) and jellyfin.avisar(
@@ -540,7 +588,8 @@ def main() -> None:                                          # pragma: no cover 
     deps = Deps(estado=lambda: _leer_json(estado / "vinilo.json"),
                 reconocidas=lambda: _leer_registro(reconocidas),
                 lector=lambda: LectorIcecast(stream),
-                ediciones=musicbrainz.ediciones, portada=_portada, avisar=avisar)
+                ediciones=musicbrainz.ediciones, portada=_portada, avisar=avisar,
+                avisar_vuelta=(lambda t, m: aviso.enviar(url_aviso, t, m)) if url_aviso else None)
     grabador = Grabador(deps, raiz, control, datos)
 
     latido = datos / "latido"

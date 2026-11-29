@@ -74,6 +74,14 @@ class Cortador:
         self._t = 0.0
         self._tramo: float | None = None
 
+    @property
+    def silencio_actual(self) -> tuple[float, float] | None:
+        """El silencio en curso dentro de la toma: (segundo en que empezó,
+        cuánto dura), o None si no graba o suena música."""
+        if not self._grabando or not self._silencio:
+            return None
+        return self._t, len(self._silencio) * VENTANA_S
+
     def _cuenta(self, silencio: bool) -> None:
         """Una ventana más dentro de la toma (en el orden en que se emite)."""
         if silencio:
