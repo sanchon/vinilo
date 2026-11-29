@@ -45,4 +45,6 @@ docker build -q --target test -t vinilo-grabar-test -f vinilo/grabar/Dockerfile 
 docker compose build vinilo-grabar && docker compose up -d vinilo-grabar
 ```
 
+Biblioteca «Vinilos» en Jellyfin (fuera del repo; si se vuelve a crear): tipo `music`, `/media/vinilos`, opciones copiadas de «CD en la bandeja», y después «Escanear todas las bibliotecas». Ni `hugo` ni `otro-usuario` tienen «todas las bibliotecas»: hay que activársela a cada uno (2026-11-29).
+
 uid 1000, sin socket de Docker. Clave de Jellyfin en `.env`, `VINILO_GRABAR_JELLYFIN_KEY` (fila `vinilo-grabar` de ApiKeys). MusicBrainz: User-Agent propio, ≥1,5 s entre peticiones, reintentos ante 503 (3, 6 y 9 s), caché por *release group*.
