@@ -68,11 +68,16 @@ def _letra(numero: str) -> str | None:
     return _ROMANOS.get(letra, letra) if solo_cara else letra
 
 
+def _credito(credito: list[dict]) -> str:
+    return "".join(c.get("name", "") + c.get("joinphrase", "") for c in credito or [])
+
+
 def _pistas_en_vinilo(release: dict) -> list[dict]:
+    """Todas las pistas en vinilo de la edición, en orden, con su número en
+    el álbum entero (1…n), su disco y los identificadores de MusicBrainz."""
+    medios = [m for m in release.get("media") or [] if "Vinyl" in (m.get("format") or "")]
     pistas = []
-    for medio in release.get("media") or []:
-        if "Vinyl" not in (medio.get("format") or ""):
-            continue
+    for n_disco, medio in enumerate(medios, 1):
         for t in medio.get("tracks") or []:
             letra = _letra(t.get("number", ""))
             if letra is None:
@@ -80,7 +85,14 @@ def _pistas_en_vinilo(release: dict) -> list[dict]:
             largo = t.get("length") or (t.get("recording") or {}).get("length")
             pistas.append({"posicion": t["number"].upper(), "letra": letra,
                            "titulo": t.get("title", ""),
-                           "duracion": largo / 1000 if largo else None})
+                           "duracion": largo / 1000 if largo else None,
+                           "numero": len(pistas) + 1, "disco": n_disco, "discos": len(medios),
+                           "recording_id": (t.get("recording") or {}).get("id"),
+                           "track_id": t.get("id"),
+                           "artista": _credito(t.get("artist-credit"))
+                           or _credito(release.get("artist-credit"))})
+    for p in pistas:
+        p["total"] = len(pistas)
     return pistas
 
 
@@ -116,8 +128,7 @@ def _evaluar(release: dict, oidas: list[str]):
     ultima = max(i for i, p in enumerate(pistas) if p["letra"] == letras[-1])
     completa = indices[0] == primera and indices[-1] == ultima
     cara = Cara(letras=letras, completa=completa, release_id=release.get("id"),
-                canciones=[{k: p[k] for k in ("posicion", "titulo", "duracion")}
-                           for p in de_las_caras])
+                canciones=[{k: v for k, v in p.items() if k != "letra"} for p in de_las_caras])
     return len(indices), en_orden, cara
 
 

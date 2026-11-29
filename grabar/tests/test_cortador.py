@@ -132,3 +132,31 @@ def test_corte_en_un_hueco_corto_es_a_media_cara():
     c = Cortador()
     pasar(c, musica(30) + surco(3))
     assert tipos(c.cortar()) == [("cierra", "corte")]
+
+
+def _aprox(a, b, tol=0.5):
+    return len(a) == len(b) and all(abs(x - y) <= tol and abs(u - v) <= tol
+                                    for (x, u), (y, v) in zip(a, b))
+
+
+def test_silencios_de_la_toma():
+    # La toma empieza con los 2 s previos (surco): (0, 2); el hueco de 4 s
+    # entre canciones: (12, 16); y la cola de 2 s al cerrar: (26, 28).
+    c = Cortador()
+    ev = pasar(c, surco(5) + musica(10) + surco(4) + musica(10) + surco(50))
+    assert ("cierra", "silencio") in tipos(ev)
+    assert _aprox(c.silencios, [(0.0, 2.0), (12.0, 16.0), (26.0, 28.0)]), c.silencios
+
+
+def test_hueco_de_medio_segundo_no_es_silencio():
+    c = Cortador()
+    pasar(c, musica(10) + surco(0.5) + musica(10))
+    assert c.silencios == []
+
+
+def test_silencios_se_vacian_con_cada_toma():
+    c = Cortador()
+    pasar(c, musica(10) + surco(4) + musica(10) + surco(50))
+    assert len(c.silencios) == 2
+    pasar(c, musica(3))
+    assert c.silencios == [(0.0, 2.0)]      # solo los 2 s previos de esta toma

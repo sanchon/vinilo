@@ -26,8 +26,9 @@ def test_cara_a_completa():
     cara = identificar(solo_lp(), CARA_A)
     assert cara.letras == ["A"] and cara.completa and cara.release_id == LP
     assert [c["posicion"] for c in cara.canciones] == ["A1", "A2", "A3", "A4", "A5"]
-    assert cara.canciones[0] == {"posicion": "A1", "titulo": "Hang In Long Enough",
-                                 "duracion": 285.0}
+    primera = cara.canciones[0]
+    assert (primera["posicion"], primera["titulo"], primera["duracion"]) == \
+        ("A1", "Hang In Long Enough", 285.0)
 
 
 def test_cara_a_sin_la_ultima_no_es_completa():
@@ -102,8 +103,8 @@ def test_caras_en_romanos_se_llaman_con_letras():
     # caras I–IV; sin traducir saldría «Cara III» (2026-11-29).
     cara = identificar(KOLN[:1], ["Köln, January 24, 1975, Part II b (Live)"])
     assert cara.letras == ["C"] and cara.completa
-    assert cara.canciones == [{"posicion": "III", "titulo": "Köln, January 24, 1975, Part II b",
-                               "duracion": cara.canciones[0]["duracion"]}]
+    assert [(c["posicion"], c["titulo"]) for c in cara.canciones] == \
+        [("III", "Köln, January 24, 1975, Part II b")]
     juntas = identificar(KOLN[:1], ["Köln, January 24, 1975, Part I (Live)",
                                     "Köln, January 24, 1975, Part II a (Live)"])
     assert juntas.letras == ["A", "B"] and juntas.completa
@@ -113,3 +114,14 @@ def test_letra_romana_con_numero_es_una_letra():
     from grabar.caras import _letra
     assert _letra("III") == "C" and _letra("IV") == "D" and _letra("I") == "A"
     assert _letra("I3") == "I" and _letra("A1") == "A" and _letra("C") == "C"
+
+
+def test_canciones_traen_numero_y_ids():
+    cara = identificar(solo_lp(), CARA_B)
+    b1 = cara.canciones[0]
+    assert b1["posicion"] == "B1" and b1["numero"] == 6 and b1["total"] == 10
+    assert b1["disco"] == 1 and b1["discos"] == 1
+    assert b1["recording_id"] and b1["track_id"] and b1["artista"] == "Phil Collins"
+    koln = identificar(KOLN[:1], ["Köln, January 24, 1975, Part II b (Live)"])
+    c = koln.canciones[0]
+    assert c["numero"] == 3 and c["disco"] == 2 and c["discos"] == 2 and c["total"] == 4

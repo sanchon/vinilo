@@ -40,6 +40,7 @@ _V_CIERRE = int(CIERRE_S / VENTANA_S)
 _V_PREVIO = int(PREVIO_S / VENTANA_S)
 _V_COLA = int(COLA_S / VENTANA_S)
 _V_CORTE_EN_SILENCIO = int(CORTE_EN_SILENCIO_S / VENTANA_S)
+SILENCIO_MIN_S = 1.0            # un tramo más corto no cuenta como silencio de la toma
 
 Evento = tuple  # ("empieza", None) | ("audio", bytes) | ("cierra", "silencio" | "corte" | "corte_en_silencio")
 
@@ -64,8 +65,28 @@ class Cortador:
     def __init__(self) -> None:
         self._resto = b""
         self._grabando = False
-        self._previo: deque[bytes] = deque(maxlen=_V_PREVIO)
+        self._previo: deque[tuple[bytes, float]] = deque(maxlen=_V_PREVIO)
         self._silencio: list[bytes] = []
+        # Silencios de la toma en curso (o de la última cerrada), en segundos
+        # desde su primer byte: [(inicio, fin)], tramos de ≥ SILENCIO_MIN_S
+        # por debajo de SILENCIO_DB. Se vacía al empezar otra toma.
+        self.silencios: list[tuple[float, float]] = []
+        self._t = 0.0
+        self._tramo: float | None = None
+
+    def _cuenta(self, silencio: bool) -> None:
+        """Una ventana más dentro de la toma (en el orden en que se emite)."""
+        if silencio:
+            if self._tramo is None:
+                self._tramo = self._t
+        else:
+            self._cierra_tramo()
+        self._t += VENTANA_S
+
+    def _cierra_tramo(self) -> None:
+        if self._tramo is not None and self._t - self._tramo >= SILENCIO_MIN_S:
+            self.silencios.append((self._tramo, self._t))
+        self._tramo = None
 
     def alimentar(self, bloque: bytes) -> list[Evento]:
         datos = self._resto + bloque
@@ -81,7 +102,13 @@ class Cortador:
         (``"corte"``), o como ``"corte_en_silencio"`` si llevaba ya
         ``CORTE_EN_SILENCIO_S`` de silencio (se pausó tras acabar la cara)."""
         grabando, silencio = self._grabando, self._silencio
+        if grabando and len(silencio) >= _V_CORTE_EN_SILENCIO:
+            for _ in silencio[:_V_COLA]:
+                self._cuenta(True)
+        self._cierra_tramo()
+        silencios = self.silencios
         self.__init__()
+        self.silencios = silencios
         if not grabando:
             return []
         if len(silencio) >= _V_CORTE_EN_SILENCIO:
@@ -93,19 +120,29 @@ class Cortador:
         if not self._grabando:
             if db > MUSICA_DB:
                 self._grabando = True
-                previo = b"".join(self._previo)
+                self.silencios, self._t, self._tramo = [], 0.0, None
+                for _, db_previo in self._previo:
+                    self._cuenta(db_previo < SILENCIO_DB)
+                self._cuenta(False)
+                previo = b"".join(b for b, _ in self._previo)
                 self._previo.clear()
                 return [("empieza", None), ("audio", previo + v)]
-            self._previo.append(v)
+            self._previo.append((v, db))
             return []
         if db < SILENCIO_DB:
             self._silencio.append(v)
             if len(self._silencio) < _V_CIERRE:
                 return []
             cola = b"".join(self._silencio[:_V_COLA])
+            for _ in self._silencio[:_V_COLA]:
+                self._cuenta(True)
+            self._cierra_tramo()
             self._silencio = []
             self._grabando = False
             return [("audio", cola), ("cierra", "silencio")]
+        for _ in self._silencio:
+            self._cuenta(True)
+        self._cuenta(False)
         hueco = b"".join(self._silencio)
         self._silencio = []
         return [("audio", hueco + v)]
