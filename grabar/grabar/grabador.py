@@ -1,21 +1,24 @@
-"""Grabador de caras de vinilo (contenedor ``vinilo-grabar``, issue #7).
+"""Grabador de vinilos (contenedor ``vinilo-grabar``, issue #7).
 
 Escucha ``/vinilo.flac`` de Icecast como un oyente más mientras el capturador
-emite, corta las caras por nivel (``cortador.py``), apunta lo que
-``vinilo-reconocer`` publica en ``vinilo-tema.json`` y, al cerrar cada cara,
-decide con MusicBrainz qué cara es y si está completa. Las completas van en
-FLAC a ``/vinilos/<Artista>/<Álbum (año)>/Cara A.flac`` (biblioteca «Vinilos»
-de Jellyfin); se conserva la primera grabación completa de cada cara.
+emite y graba **tomas**: de que empieza la música al «plato parado» (45 s por
+debajo de −42 dB) o al corte del stream. Al cerrar cada toma lee lo que Shazam
+reconoció de verdad (registro ``vinilo-reconocidas.jsonl`` del reconocedor; las
+anticipaciones no cuentan), elige disco y edición, corta las canciones solo en
+los silencios (``cortes.py``) y guarda cada una en FLAC en el álbum
+``/vinilos/<Artista>/<Álbum (año)>/``. Diseño:
+docs/superpowers/specs/2026-11-29-vinilo-grabar-canciones-design.md.
 
-Al cerrar una cara se desconecta de Icecast (el capturador cuenta oyentes
+Al cerrar una toma se desconecta de Icecast (el capturador cuenta oyentes
 para volver al reposo) y no vuelve hasta que el plato suene de nuevo. Si se
 cae, el directo sigue igual: solo es un oyente.
 
 Entorno:
   VINILO_GRABAR_JELLYFIN_URL / VINILO_GRABAR_JELLYFIN_KEY   aviso a Jellyfin
-  VINILO_GRABAR_STREAM   (http://icecast:8000/vinilo.flac)
-  VINILO_GRABAR_RAIZ     (/vinilos)       VINILO_GRABAR_ESTADO (/estado)
-  VINILO_GRABAR_CONTROL  (/control)       VINILO_GRABAR_DATOS  (/datos)
+  VINILO_GRABAR_STREAM       (http://icecast:8000/vinilo.flac)
+  VINILO_GRABAR_RECONOCIDAS  (/estado/vinilo-reconocidas.jsonl)
+  VINILO_GRABAR_RAIZ (/vinilos)   VINILO_GRABAR_ESTADO (/estado)
+  VINILO_GRABAR_CONTROL (/control)   VINILO_GRABAR_DATOS (/datos)
 """
 
 from __future__ import annotations
@@ -29,21 +32,22 @@ import threading
 import time
 import urllib.request
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
 from grabar import biblioteca as bib
-from grabar.caras import identificar
+from grabar.caras import _letra, clave, identificar
 from grabar.cortador import BYTES_POR_S, Cortador
+from grabar.cortes import cortar
 
-MIN_SIN_POSICIONES_S = 600      # sin posiciones, una cara de ≥10 min se da por completa
 REGRABAR_CADUCA_H = 24
-INACTIVO_S = 240                # conectado sin cara: se suelta el stream
-CONSULTA_TEMA_S = 2
+INACTIVO_S = 240                # conectado sin toma: se suelta el stream
+CONSULTA_S = 10                 # cada cuánto se mira el registro durante la toma (panel)
 ESPERA_S = 2
 BLOQUE = BYTES_POR_S // 8       # 0,125 s
-MARGEN_TEMA_S = 5               # un tema publicado antes de la cara no cuenta
+MARGEN_REGISTRO_S = 5           # una línea de justo antes de la toma aún cuenta
+TOMAS_DIAS = 7
 USER_AGENT = "vinilo-grabar/1.0 ( homelab )"
 
 
@@ -68,14 +72,6 @@ class Codificador:
         if self.proc.wait() != 0:
             raise OSError(f"ffmpeg salió con {self.proc.returncode} codificando {self.ruta.name}")
 
-    def descartar(self) -> None:
-        try:
-            self.proc.stdin.close()
-        except OSError:
-            pass
-        self.proc.wait()
-        self.ruta.unlink(missing_ok=True)
-
 
 class LectorIcecast:
     def __init__(self, url: str) -> None:
@@ -93,10 +89,40 @@ class LectorIcecast:
         self.proc.stdout.close()
 
 
+def extraer(toma: Path, inicio: float, fin: float, destino: Path) -> None:
+    """El trozo [inicio, fin] (segundos) de la toma, en FLAC, con precisión de muestra."""
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(toma), "-ss", f"{inicio:.3f}",
+                    "-to", f"{fin:.3f}", "-c:a", "flac", str(destino)], check=True)
+
+
+def _leer_registro(ruta: Path) -> list[dict]:
+    lineas = []
+    try:
+        texto = ruta.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    for l in texto.splitlines():
+        try:
+            lineas.append(json.loads(l))
+        except ValueError:
+            continue
+    return lineas
+
+
+def _epoch(iso: str) -> float | None:
+    # La misma conversión que registro.epoch del reconocedor (otra imagen).
+    for formato in ("%Y-%m-%dT%H:%M:%S.%f%z", "%Y-%m-%dT%H:%M:%S%z"):
+        try:
+            return datetime.strptime(iso or "", formato).timestamp()
+        except ValueError:
+            continue
+    return None
+
+
 @dataclass
 class Deps:
     estado: Callable[[], dict]              # vinilo.json
-    tema: Callable[[], dict]                # vinilo-tema.json
+    reconocidas: Callable[[], list[dict]]   # líneas de vinilo-reconocidas.jsonl
     lector: Callable[[], object]            # .leer(n) -> bytes, .parar()
     ediciones: Callable[[str], list]        # musicbrainz.ediciones
     portada: Callable[[str], bytes | None]
@@ -105,13 +131,7 @@ class Deps:
     dormir: Callable[[float], None] = time.sleep
     log: Callable[[str], None] = log
     codificador: Callable[[Path], object] = Codificador
-
-
-def _fecha(texto: str | None) -> datetime | None:
-    try:
-        return datetime.strptime(texto or "", "%Y-%m-%dT%H:%M:%S%z")
-    except ValueError:
-        return None
+    extraer: Callable[[Path, float, float, Path], None] = extraer
 
 
 def _mmss(s: float) -> str:
@@ -119,23 +139,43 @@ def _mmss(s: float) -> str:
     return f"{s // 60}:{s % 60:02d}"
 
 
+def _tramos(lineas: list[dict]) -> list[tuple[str, list[dict]]]:
+    """Las líneas, en tramos seguidos con el mismo disco. Una línea suelta de
+    otro disco entre dos del mismo (falso positivo de Shazam) no parte el
+    tramo; las líneas sin disco van con el tramo vecino."""
+    r = [l.get("musicbrainz") or "" for l in lineas]
+    for i in range(1, len(r) - 1):
+        if r[i] != r[i - 1] and r[i - 1] == r[i + 1]:
+            r[i] = r[i - 1]
+    for i in range(1, len(r)):
+        if not r[i]:
+            r[i] = r[i - 1]
+    for i in range(len(r) - 2, -1, -1):
+        if not r[i]:
+            r[i] = r[i + 1]
+    tramos: list[tuple[str, list[dict]]] = []
+    for rgid, l in zip(r, lineas):
+        if tramos and tramos[-1][0] == rgid:
+            tramos[-1][1].append(l)
+        else:
+            tramos.append((rgid, [l]))
+    return tramos
+
+
 class Grabador:
-    def __init__(self, deps: Deps, raiz: Path, control: Path, datos: Path,
-                 min_sin_posiciones_s: float = MIN_SIN_POSICIONES_S) -> None:
+    def __init__(self, deps: Deps, raiz: Path, control: Path, datos: Path) -> None:
         self.d, self.raiz, self.control, self.datos = deps, raiz, control, datos
-        self.min_s = min_sin_posiciones_s
+        self.tomas = raiz / ".tomas"
         self.cortador = Cortador()
         self.lector = None
         self.bloqueado = False      # tras cerrar: no volver hasta un «Sonando» nuevo
         self.visto_parado = False
         self.inactivo = 0
-        self.cara: dict | None = None
-        self.sesion: dict = {}       # rgid (o None) → caras cerradas
-        self.dir_desconocido: Path | None = None
+        self.toma: dict | None = None
         self.sustituidas: set[str] = set()
         self.bandera_mtime: float | None = None
         self.ultimo = None
-        self.ultima_cara = None
+        self.ultima_toma = None
 
     # ── Ciclo ────────────────────────────────────────────────────────────
 
@@ -144,6 +184,8 @@ class Grabador:
         if trabajo.exists():
             shutil.rmtree(trabajo)
         trabajo.mkdir(parents=True)
+        self.tomas.mkdir(parents=True, exist_ok=True)
+        self._limpiar_tomas()
         self._publicar()
 
     def paso(self) -> None:
@@ -151,7 +193,6 @@ class Grabador:
             e = self.d.estado()
             activa = e.get("emision") == "Activa"
             if not activa:
-                self.sesion, self.dir_desconocido = {}, None
                 self.bloqueado = False
             elif self.bloqueado:
                 if e.get("estado") != "Sonando":
@@ -165,30 +206,31 @@ class Grabador:
             return
 
         bloque = self.lector.leer(BLOQUE)
-        if bloque:
-            eventos = self.cortador.alimentar(bloque)
-        else:
-            eventos = self.cortador.cortar()
-            self._desconectar(bloquear=False)
+        eventos = self.cortador.alimentar(bloque) if bloque else self.cortador.cortar()
         for tipo, dato in eventos:
             if tipo == "empieza":
                 self._empieza()
-            elif tipo == "audio" and self.cara:
-                self.cara["cod"].escribir(dato)
-                self.cara["bytes"] += len(dato)
+            elif tipo == "audio" and self.toma:
+                if self.toma["inicio"] is None:
+                    # El primer audio de la toma lleva los 2 s previos: su
+                    # primer byte es el segundo 0 de la toma.
+                    self.toma["inicio"] = self.d.ahora().timestamp() - len(dato) / BYTES_POR_S
+                self.toma["cod"].escribir(dato)
+                self.toma["bytes"] += len(dato)
             elif tipo == "cierra":
                 self._cierra(dato)
                 break
-        if self.cara:
-            self.cara["sin_consultar"] += len(bloque)
-            if self.cara["sin_consultar"] >= CONSULTA_TEMA_S * BYTES_POR_S:
-                self.cara["sin_consultar"] = 0
-                self._consultar_tema()
+        if self.toma:
+            self.toma["sin_consultar"] += len(bloque)
+            if self.toma["sin_consultar"] >= CONSULTA_S * BYTES_POR_S:
+                self.toma["sin_consultar"] = 0
+                self._provisional()
         elif self.lector is not None:
             self.inactivo += len(bloque)
             if self.inactivo >= INACTIVO_S * BYTES_POR_S:
                 self._desconectar(bloquear=True)
         if not bloque:
+            self._desconectar(bloquear=False)
             self.d.dormir(ESPERA_S)
 
     def _desconectar(self, bloquear: bool) -> None:
@@ -199,119 +241,220 @@ class Grabador:
         if bloquear:
             self.bloqueado, self.visto_parado = True, False
 
-    # ── Caras ────────────────────────────────────────────────────────────
+    # ── Tomas ────────────────────────────────────────────────────────────
 
     def _empieza(self) -> None:
-        trabajo = self.raiz / ".trabajo"
-        trabajo.mkdir(parents=True, exist_ok=True)
-        ahora = self.d.ahora()
-        tmp = trabajo / f"{int(ahora.timestamp() * 1000)}.flac"
-        self.cara = {"inicio": ahora, "oidas": [], "disco": None, "bytes": 0,
-                     "sin_consultar": 0, "tmp": tmp, "cod": self.d.codificador(tmp)}
-        self.d.log("empieza una cara")
-        self._consultar_tema()
+        self.tomas.mkdir(parents=True, exist_ok=True)
+        nombre = str(int(self.d.ahora().timestamp() * 1000))
+        flac = self.tomas / f"{nombre}.flac"
+        self.toma = {"nombre": nombre, "flac": flac, "inicio": None, "bytes": 0,
+                     "sin_consultar": 0, "disco": None, "cod": self.d.codificador(flac)}
+        self.d.log("empieza una toma")
         self._publicar()
 
-    def _consultar_tema(self) -> None:
-        t = self.d.tema() or {}
-        cuando = _fecha(t.get("actualizado"))
-        if cuando is None or cuando < self.cara["inicio"] - timedelta(seconds=MARGEN_TEMA_S):
+    def _lineas(self, inicio: float, fin: float) -> list[dict]:
+        lineas = []
+        for l in self.d.reconocidas() or []:
+            t = _epoch(l.get("captura"))
+            if t is not None and l.get("cancion") and inicio - MARGEN_REGISTRO_S <= t <= fin:
+                lineas.append(dict(l, _t=t - inicio))
+        return sorted(lineas, key=lambda l: l["_t"])
+
+    def _provisional(self) -> None:
+        """El disco que va diciendo el reconocedor, solo para el panel."""
+        t = self.toma
+        if t["inicio"] is None:
             return
-        oidas = self.cara["oidas"]
-        if t.get("shazam") and t.get("cancion") and (not oidas or oidas[-1] != t["cancion"]):
-            oidas.append(t["cancion"])
-        if t.get("musicbrainz"):
-            nuevo = {k: t.get(k) or "" for k in ("musicbrainz", "artista", "album", "ano",
-                                                 "portada")}
-            viejo = self.cara["disco"]
-            self.cara["disco"] = nuevo
-            if not viejo or viejo["musicbrainz"] != nuevo["musicbrainz"]:
-                self.d.log(f"grabando: {nuevo['artista']} — {nuevo['album']}")
-                self._publicar()
+        con_disco = [l for l in self._lineas(t["inicio"], self.d.ahora().timestamp())
+                     if l.get("musicbrainz")]
+        if not con_disco:
+            return
+        l = con_disco[-1]
+        if not t["disco"] or t["disco"]["musicbrainz"] != l["musicbrainz"]:
+            t["disco"] = {k: l.get(k) or "" for k in ("musicbrainz", "artista", "album")}
+            self.d.log(f"grabando: probablemente {l.get('artista')} — {l.get('album')}")
+            self._publicar()
 
     def _cierra(self, motivo: str) -> None:
-        cara, self.cara = self.cara, None
-        ahora = self.d.ahora()
-        if cara is None:
+        toma, self.toma = self.toma, None
+        silencios = list(self.cortador.silencios)
+        if motivo == "silencio":
+            self._desconectar(bloquear=True)
+        if toma is None:
             return
-        if motivo == "corte":
-            cara["cod"].descartar()
-            self.d.log("stream cortado a media cara: la descarto")
-            self.ultima_cara = {"nombre": "—", "resultado": "cortada",
-                                "cuando": ahora.isoformat(timespec="seconds")}
-            self._publicar()
-            return
-        self._desconectar(bloquear=True)
-        self.cara = cara
-        self._consultar_tema()
-        self.cara = None
-        cara["cod"].cerrar()
-        duracion = cara["bytes"] / BYTES_POR_S
-        dt = cara["disco"]
-        rgid = dt["musicbrainz"] if dt else None
+        toma["cod"].cerrar()
+        duracion = toma["bytes"] / BYTES_POR_S
+        inicio = toma["inicio"] if toma["inicio"] is not None else self.d.ahora().timestamp()
+        meta = {"inicio": datetime.fromtimestamp(inicio).astimezone().isoformat(),
+                "duracion": duracion, "silencios": silencios, "motivo": motivo}
+        toma["flac"].with_suffix(".json").write_text(json.dumps(meta, ensure_ascii=False))
+        cuenta = {"guardadas": 0, "descartadas": 0, "sin_corte": 0}
+        album = self._procesar(toma, inicio, duracion, silencios, cuenta)
+        resultado = "desconocido" if album is None else ("guardada" if cuenta["guardadas"] else "nada")
+        self.d.log(f"toma cerrada: {cuenta['guardadas']} guardadas, {cuenta['descartadas']} "
+                   f"descartadas, {cuenta['sin_corte']} sin corte"
+                   + (f" ({album})" if album else " (disco no reconocido)"))
+        self.ultima_toma = {"album": album or bib.DESCONOCIDO, **cuenta, "resultado": resultado,
+                            "cuando": self.d.ahora().isoformat(timespec="seconds")}
+        self._limpiar_tomas()
+        self._publicar()
 
-        cara_mb = release = None
-        if rgid:
+    def _procesar(self, toma: dict, inicio: float, duracion: float, silencios: list,
+                  cuenta: dict) -> str | None:
+        """Corta y guarda la toma. Devuelve el álbum (el último), o None si no
+        se reconoció ningún disco (entonces va entera a «Vinilo desconocido»)."""
+        segmentos = []
+        for rgid, lineas in _tramos(self._lineas(inicio, inicio + duracion)):
+            if not rgid:
+                continue
             try:
                 eds = self.d.ediciones(rgid)
-                cara_mb = identificar(eds, cara["oidas"])
-                if cara_mb:
-                    release = next((r for r in eds if r.get("id") == cara_mb.release_id), None)
             except OSError as e:
-                self.d.log(f"MusicBrainz no responde ({e}): la cara se juzga por su duración")
-        if cara_mb:
-            completa, letras, canciones = cara_mb.completa, cara_mb.letras, cara_mb.canciones
-        else:
-            # Tras una pausa no se sabe si la cara había acabado: sin posiciones,
-            # un corte nunca se da por completo.
-            completa = motivo == "silencio" and duracion >= self.min_s
-            letras, canciones = None, []
+                self.d.log(f"MusicBrainz no responde ({e}): no sé qué edición es")
+                continue
+            segmentos += self._pasadas(rgid, lineas, eds)
+        if not segmentos:
+            destino = self.raiz / ".trabajo" / f"{toma['nombre']}-desconocido.flac"
+            shutil.copyfile(toma["flac"], destino)
+            final = bib.guardar_desconocido(destino, self.raiz, datetime.fromtimestamp(inicio))
+            self.d.log(f"disco no reconocido: la toma entera a {final.parent.name}")
+            self.d.avisar(final)
+            return None
 
-        self.sesion[rgid] = self.sesion.get(rgid, 0) + 1
-        nombre = bib.nombre_cara(letras, self.sesion[rgid])
-        disco = None
-        if dt:
-            credito = (release or {}).get("artist-credit") or []
-            artista = "".join(c.get("name", "") + c.get("joinphrase", "") for c in credito) \
-                or dt["artista"]
-            disco = bib.Disco(rgid=rgid, artista=artista, album=dt["album"], ano=dt["ano"][:4],
-                              portada=dt["portada"] or None,
-                              release_id=cara_mb.release_id if cara_mb else None,
-                              artista_id=(credito[0].get("artist") or {}).get("id")
-                              if credito else None)
-        if disco is None:
-            if self.dir_desconocido is None:
-                self.dir_desconocido = bib.carpeta(self.raiz, None, cara["inicio"])
-            dir_album = self.dir_desconocido
-        else:
-            dir_album = bib.carpeta(self.raiz, disco, ahora)
+        # Ventana de cada segmento: de un corte de disco (o pasada) al siguiente.
+        cortes = [0.0]
+        for previo, seg in zip(segmentos, segmentos[1:]):
+            desde = previo["ultimo_t"]
+            hasta = seg["primer_t"]
+            cand = [(a, b) for a, b in silencios if b >= desde and a <= hasta + 5 and b <= hasta + 5]
+            cortes.append((cand[-1][0] + cand[-1][1]) / 2 if cand else hasta)
+        cortes.append(duracion)
+        album = None
+        for seg, w0, w1 in zip(segmentos, cortes, cortes[1:]):
+            album = self._guardar_segmento(toma, seg, w0, w1, silencios, cuenta)
+        return album
 
+    def _pasadas(self, rgid: str, lineas: list[dict], eds: list) -> list[dict]:
+        """Las pasadas de un disco: se parte cuando la aguja vuelve atrás (una
+        canción anterior a la última reconocida)."""
+        oidas = []
+        for l in lineas:
+            if not oidas or clave(oidas[-1]) != clave(l["cancion"]):
+                oidas.append(l["cancion"])
+        cara = identificar(eds, oidas)
+        if cara is None:
+            self.d.log(f"sin edición en vinilo que case con lo oído ({len(oidas)} canciones)")
+            return []
+        release = next((r for r in eds if r.get("id") == cara.release_id), {})
+        claves = [clave(c["titulo"]) for c in cara.canciones]
+        pasadas: list[dict] = []
+        ultimo, visto = -1, {}           # visto: índice → inicio de esa pista en esta pasada
+        for l in lineas:
+            k = clave(l["cancion"])
+            idx = [i for i, c in enumerate(claves) if c == k]
+            if not idx:
+                continue
+            i = next((j for j in idx if j >= ultimo), idx[0])
+            t = l["_t"] - (l["offset"] if l.get("offset") is not None else 0)
+            # Pasada nueva si la aguja vuelve atrás: una canción anterior, o la
+            # misma que vuelve a empezar (más de media duración después).
+            otra_vez = i in visto and t - visto[i] > (cara.canciones[i].get("duracion") or 0) / 2
+            if otra_vez:
+                self.d.log(f"{cara.canciones[i]['posicion']} {cara.canciones[i]['titulo']} "
+                           "suena otra vez (aguja atrás): la cuento aparte")
+            if not pasadas or i < ultimo or otra_vez:
+                visto = {}
+                pasadas.append({"rgid": rgid, "cara": cara, "release": release, "linea": l,
+                                "anclas": [], "primer_t": t, "ultimo_t": t, "eds": eds,
+                                "oidas": oidas})
+            if l.get("offset") is not None:
+                pasadas[-1]["anclas"].append((i, t))
+                visto.setdefault(i, t)
+            pasadas[-1]["ultimo_t"] = max(pasadas[-1]["ultimo_t"], l["_t"])
+            pasadas[-1]["linea"] = l
+            ultimo = i
+        return [p for p in pasadas if p["anclas"]]
+
+    def _guardar_segmento(self, toma: dict, seg: dict, w0: float, w1: float, silencios: list,
+                          cuenta: dict) -> str:
+        cara, release, linea, rgid = seg["cara"], seg["release"], seg["linea"], seg["rgid"]
+        credito = release.get("artist-credit") or []
+        artista = "".join(c.get("name", "") + c.get("joinphrase", "") for c in credito) \
+            or linea.get("artista", "")
+        disco = bib.Disco(rgid=rgid, artista=artista,
+                          album=linea.get("album") or release.get("title", ""),
+                          ano=(linea.get("ano") or release.get("date") or "")[:4],
+                          portada=linea.get("portada") or None, release_id=cara.release_id,
+                          artista_id=(credito[0].get("artist") or {}).get("id") if credito else None)
+        dir_album = bib.carpeta(self.raiz, disco, self.d.ahora())
+        guardada = bib.release_guardada(dir_album)
+        if guardada and guardada != cara.release_id:
+            otra = next((r for r in seg["eds"] if r.get("id") == guardada), None)
+            misma = identificar([otra], seg["oidas"]) if otra else None
+            if misma is not None:
+                cara, disco.release_id = misma, guardada
+                claves = [clave(c["titulo"]) for c in cara.canciones]
+                seg["anclas"] = [(claves.index(clave(seg["cara"].canciones[i]["titulo"])), t)
+                                 for i, t in seg["anclas"]
+                                 if clave(seg["cara"].canciones[i]["titulo"]) in claves]
+
+        sil = [(max(a, w0) - w0, min(b, w1) - w0) for a, b in silencios if b > w0 and a < w1]
+        anclas = [(i, t - w0) for i, t in seg["anclas"]]
+        grupos = cortar(cara.canciones, anclas, sil, w1 - w0)
         regrabar = self._regrabar(rgid)
-        decision = bib.decidir(dir_album, nombre, completa, regrabar)
-        texto = {"guardar": "guardada", "sustituir": "sustituida",
-                 "ya_grabada": "ya grabada, la descarto",
-                 "incompleta": "incompleta, la descarto"}[decision]
-        resultado = {"guardar": "guardada", "sustituir": "sustituida",
-                     "ya_grabada": "ya_grabada", "incompleta": "incompleta"}[decision]
-        if decision in ("guardar", "sustituir"):
-            portada = self.d.portada(disco.portada) if disco and disco.portada else None
-            destino = bib.guardar(cara["tmp"], dir_album, nombre, disco, canciones,
-                                  bib.numero(letras, self.sesion[rgid]), duracion, portada)
+        portada = None
+        for gr in grupos:
+            cans = [cara.canciones[i] for i in gr.indices]
+            posiciones = [c["posicion"] for c in cans]
+            nombre = f"{posiciones[0]} {cans[0]['titulo']}" + \
+                (f" (+{len(cans) - 1})" if len(cans) > 1 else "")
+            largo = gr.fin - gr.inicio
+            if gr.motivo == "fuera":
+                continue
+            if not gr.guardar:
+                ref = sum(c.get("duracion") or 0 for c in cans)
+                self.d.log(f"{nombre}: a medias ({_mmss(largo)} de {_mmss(ref)}), la descarto")
+                cuenta["descartadas"] += 1
+                continue
+            if not bib.pendientes(dir_album, posiciones, regrabar):
+                self.d.log(f"{nombre}: {_mmss(largo)} → ya grabada")
+                continue
+            sustituye = regrabar and not bib.pendientes(dir_album, posiciones, False)
+            letras = []
+            for c in cans:
+                letra = _letra(c["posicion"])
+                if letra not in letras:
+                    letras.append(letra)
+            completas = letras if all(
+                {c["posicion"] for c in cara.canciones if _letra(c["posicion"]) == l} <= set(posiciones)
+                for l in letras) else []
+            titulo = bib.titulo_grupo(cans, completas)
+            if portada is None and disco.portada:
+                portada = self.d.portada(disco.portada) or b""
+            tmp = self.raiz / ".trabajo" / f"{toma['nombre']}-{posiciones[0]}.flac"
+            self.d.extraer(toma["flac"], w0 + gr.inicio, w0 + gr.fin, tmp)
+            destino = bib.guardar_grupo(tmp, dir_album, disco, cans, titulo, gr.confianza,
+                                        toma["nombre"], portada or None)
             if not self.d.avisar(destino):
                 self.d.log("aviso a Jellyfin fallido (lo verá en su próximo escaneo)")
-            if decision == "sustituir":
-                self._sustituida(rgid, nombre, dir_album)
-        else:
-            cara["tmp"].unlink(missing_ok=True)
-        como = "silencio" if motivo == "silencio" else "pausa tras el final"
-        self.d.log(f"cara cerrada ({como}): {nombre}, "
-                   f"{'completa' if completa else 'incompleta'}, {_mmss(duracion)} → {texto}")
-        if disco and rgid:
-            self.ultimo = {"rgid": rgid, "artista": disco.artista, "album": disco.album,
-                           "caras": bib.ya_grabadas(dir_album)}
-        self.ultima_cara = {"nombre": nombre, "resultado": resultado,
-                            "cuando": ahora.isoformat(timespec="seconds")}
-        self._publicar()
+            cuenta["guardadas"] += 1
+            if gr.confianza == "sin_corte":
+                cuenta["sin_corte"] += 1
+            self.d.log(f"{nombre}: {_mmss(largo)}, corte {gr.confianza} → "
+                       + ("sustituida" if sustituye else "guardada"))
+            if sustituye:
+                self._sustituida(posiciones, dir_album)
+        self.ultimo = {"rgid": rgid, "artista": disco.artista, "album": disco.album}
+        return disco.album
+
+    def _limpiar_tomas(self) -> None:
+        ahora = self.d.ahora().timestamp()
+        for f in self.tomas.glob("*") if self.tomas.exists() else []:
+            try:
+                if ahora - f.stat().st_mtime > TOMAS_DIAS * 86400:
+                    f.unlink()
+            except OSError:
+                pass
 
     # ── Volver a grabar ──────────────────────────────────────────────────
 
@@ -332,21 +475,22 @@ class Grabador:
         except OSError:
             return False
 
-    def _sustituida(self, rgid: str, nombre: str, dir_album: Path) -> None:
-        self.sustituidas.add(nombre)
-        if set(bib.ya_grabadas(dir_album)) <= self.sustituidas:
+    def _sustituida(self, posiciones: list[str], dir_album: Path) -> None:
+        self.sustituidas |= set(posiciones)
+        if set(bib.posiciones_grabadas(dir_album)) <= self.sustituidas:
             (self.control / "regrabar").unlink(missing_ok=True)
-            self.d.log("todas las caras del disco vueltas a grabar: quito la orden")
+            self.d.log("todas las canciones del disco vueltas a grabar: quito la orden")
 
     # ── Estado para el panel ─────────────────────────────────────────────
 
     def _publicar(self) -> None:
         grabando = None
-        if self.cara is not None:
-            dt = self.cara["disco"] or {}
+        if self.toma is not None:
+            dt = self.toma["disco"] or {}
+            desde = self.toma["inicio"] or self.d.ahora().timestamp()
             grabando = {"artista": dt.get("artista", ""), "album": dt.get("album", ""),
-                        "desde": self.cara["inicio"].isoformat(timespec="seconds")}
-        e = {"grabando": grabando, "ultimo": self.ultimo, "ultima_cara": self.ultima_cara,
+                        "desde": datetime.fromtimestamp(desde).astimezone().isoformat(timespec="seconds")}
+        e = {"grabando": grabando, "ultimo": self.ultimo, "ultima_toma": self.ultima_toma,
              "actualizado": self.d.ahora().isoformat(timespec="seconds")}
         carpeta = self.datos / "estado"
         carpeta.mkdir(parents=True, exist_ok=True)
@@ -382,17 +526,19 @@ def main() -> None:                                          # pragma: no cover 
     raiz = Path(os.environ.get("VINILO_GRABAR_RAIZ", "/vinilos"))
     control = Path(os.environ.get("VINILO_GRABAR_CONTROL", "/control"))
     datos = Path(os.environ.get("VINILO_GRABAR_DATOS", "/datos"))
+    reconocidas = Path(os.environ.get("VINILO_GRABAR_RECONOCIDAS",
+                                      "/estado/vinilo-reconocidas.jsonl"))
     stream = os.environ.get("VINILO_GRABAR_STREAM", "http://icecast:8000/vinilo.flac")
     url = os.environ.get("VINILO_GRABAR_JELLYFIN_URL", "")
-    clave = os.environ.get("VINILO_GRABAR_JELLYFIN_KEY", "")
+    clave_jf = os.environ.get("VINILO_GRABAR_JELLYFIN_KEY", "")
     jf_raiz = os.environ.get("VINILO_GRABAR_JELLYFIN_RAIZ", "/media/vinilos").rstrip("/")
 
     def avisar(ruta: Path) -> bool:
-        return bool(url and clave) and jellyfin.avisar(
-            url, clave, f"{jf_raiz}/{ruta.relative_to(raiz)}")
+        return bool(url and clave_jf) and jellyfin.avisar(
+            url, clave_jf, f"{jf_raiz}/{ruta.relative_to(raiz)}")
 
     deps = Deps(estado=lambda: _leer_json(estado / "vinilo.json"),
-                tema=lambda: _leer_json(estado / "vinilo-tema.json"),
+                reconocidas=lambda: _leer_registro(reconocidas),
                 lector=lambda: LectorIcecast(stream),
                 ediciones=musicbrainz.ediciones, portada=_portada, avisar=avisar)
     grabador = Grabador(deps, raiz, control, datos)
@@ -417,13 +563,11 @@ def main() -> None:                                          # pragma: no cover 
         try:
             grabador.paso()
             sano.set()
-        except OSError as exc:
-            # Disco lleno, permisos…: se para el latido para que Monit avise.
+        except (OSError, subprocess.CalledProcessError) as exc:
+            # Disco lleno, permisos, ffmpeg…: se para el latido para que Monit avise.
             log(f"ERROR: {exc!r} — paro el latido para que avise Monit")
             sano.clear()
-            if grabador.cara:
-                grabador.cara["cod"].descartar()
-                grabador.cara = None
+            grabador.toma = None
             grabador._desconectar(bloquear=False)
             time.sleep(30)
 

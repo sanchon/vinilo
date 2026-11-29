@@ -1,50 +1,57 @@
-# vinilo-grabar — grabar cada cara del vinilo
+# vinilo-grabar — grabar los vinilos que suenan
 
-Cada cara de vinilo que suena en el plato queda grabada en FLAC, sin tocar nada, como una pista por cara de la biblioteca **«Vinilos»** de Jellyfin. Se conserva la primera grabación completa de cada cara. Diseño: issue [#7](https://github.com/sanchon/microserver/issues/7). Plan: [`docs/superpowers/plans/2026-11-28-vinilo-grabar.md`](../../docs/superpowers/plans/2026-11-28-vinilo-grabar.md).
+Cada escucha de vinilo deja en Jellyfin, en la biblioteca **«Vinilos»**, un álbum con **una pista por canción**, como un CD ripeado. Se basa solo en lo que Shazam reconoció de verdad (las anticipaciones del reconocedor no cuentan), y da igual si se da la vuelta al disco rápido o despacio. Diseño: [`docs/superpowers/specs/2026-11-29-vinilo-grabar-canciones-design.md`](../../docs/superpowers/specs/2026-11-29-vinilo-grabar-canciones-design.md) (issue [#7](https://github.com/sanchon/microserver/issues/7)). Plan: [`docs/superpowers/plans/2026-11-29-vinilo-grabar-canciones.md`](../../docs/superpowers/plans/2026-11-29-vinilo-grabar-canciones.md).
 
 ## Piezas
 
 | Pieza | Qué hace |
 |---|---|
-| `grabar/grabador.py` | Bucle del servicio: se conecta a `http://icecast:8000/vinilo.flac` cuando el capturador emite (`vinilo.json`), pasa el PCM al cortador, codifica la cara a FLAC con ffmpeg y, al cerrarla, decide si se guarda |
-| `grabar/cortador.py` | Corta las caras por nivel, en ventanas de 0,5 s (las medidas de `capturar.sh`) |
-| `grabar/caras.py` + `grabar/musicbrainz.py` | Qué cara es y si está completa, con las ediciones en vinilo del *release group* y los títulos que Shazam confirmó |
-| `grabar/biblioteca.py` | Carpeta, nombre, etiquetas, portada y estado de cada álbum |
-| `grabar/jellyfin.py` | Refresco de la biblioteca tras cada cara guardada (copia del de `cd-bandeja`) |
-| Monit `vinilo_grabar_latido` | Avisa si el grabador deja de latir (`/opt/dockerapps/vinilo-grabar/latido`, cada 30 s desde un hilo propio). El latido **se para a propósito** si una cara falla por algo que no es la red (disco lleno, permisos), para que el fallo llegue por correo |
+| `grabar/grabador.py` | Bucle del servicio: se conecta a `http://icecast:8000/vinilo.flac` cuando el capturador emite (`vinilo.json`), graba **tomas** en FLAC y, al cerrar cada una, la corta y guarda sus canciones |
+| `grabar/cortador.py` | Corta las tomas por nivel, en ventanas de 0,5 s (las medidas de `capturar.sh`), y apunta sus silencios |
+| `grabar/caras.py` + `grabar/musicbrainz.py` | Qué edición en vinilo y qué caras han sonado, con las ediciones del disco y las canciones reconocidas |
+| `grabar/cortes.py` | Dónde empieza y acaba cada canción: anclas de Shazam, duraciones de MusicBrainz y silencios |
+| `grabar/biblioteca.py` | Nombres, etiquetas, portada y estado de cada álbum |
+| `grabar/jellyfin.py` | Refresco de la biblioteca tras cada canción guardada (copia del de `cd-bandeja`) |
+| Registro del reconocedor | `/opt/dockerapps/homepage-status/vinilo-reconocidas.jsonl`: una línea por cada canción que Shazam reconoce, con la hora y el segundo de la canción en que cayó el trozo ([`../README.md`](../README.md), «Reconocimiento») |
+| Monit `vinilo_grabar_latido` | Avisa si el grabador deja de latir (`/opt/dockerapps/vinilo-grabar/latido`, cada 30 s desde un hilo propio). El latido **se para a propósito** si algo falla que no es la red (disco lleno, permisos, ffmpeg), para que el fallo llegue por correo |
 
 Si el contenedor se cae, el directo sigue igual: solo es un oyente de Icecast.
 
 ## Dónde queda cada cosa
 
-- `/srv/vinilos/<Artista>/<Álbum (año)>/Cara A.flac` + `cover.jpg` (Jellyfin: `/media/vinilos`). Los discos sin reconocer van en `Vinilo desconocido/Vinilo desconocido (AAAA-MM-DD HH_MM)/Cara 1.flac`, una carpeta por sesión, sin deduplicar.
-- `.vinilo-grabar.json` en cada álbum: qué caras hay, cuándo se grabaron y cuánto duran.
-- `/srv/vinilos/.trabajo/`: la cara que se está grabando. Jellyfin no lo ve (empieza por punto). Se vacía al arrancar.
-- `/opt/dockerapps/vinilo-grabar/estado/estado.json`: lo que se graba ahora, el último disco y la última cara (lo enseña el panel).
+- `/srv/vinilos/<Artista>/<Álbum (año)>/NN Título.flac` + `cover.jpg` (Jellyfin: `/media/vinilos`). `NN` es el número de pista en el álbum entero; con varios discos, `D-NN` (`2-03`).
+- Los discos no reconocidos van enteros, sin cortar: `Vinilo desconocido/Vinilo desconocido (AAAA-MM-DD HH_MM)/Vinilo desconocido (AAAA-MM-DD HH_MM).flac`, uno por toma.
+- `.vinilo-grabar.json` en cada álbum: el disco, la edición y, por posición («A3»), el fichero, la fecha, la duración, la confianza del corte y la toma.
+- `/srv/vinilos/.tomas/`: cada toma entera en FLAC con un `.json` al lado (inicio, duración, silencios y motivo de cierre), para poder volver a cortarla. Se borran a los 7 días.
+- `/srv/vinilos/.trabajo/`: trozos a medias. Se vacía al arrancar.
+- `/opt/dockerapps/vinilo-grabar/estado/estado.json`: lo que se graba ahora, el último disco y la última toma (lo enseña el panel).
+
+Jellyfin no ve `.tomas` ni `.trabajo`: empiezan por punto.
 
 ## Comportamiento
 
-- **Una cara empieza** con la primera ventana por encima de −38 dB y lleva los 2 s anteriores. **Se cierra solo** con 45 s seguidos por debajo de −42 dB («Plato parado») o si se corta el stream. No hay corte por silencio corto: si se da la vuelta en menos de 45 s, las dos caras van en una grabación («Caras A y B»), y vale (Hugo, 2026-11-28). Al final quedan 2 s de cola.
-- **Qué cara es:** con el disco que dice `vinilo-tema.json` (`musicbrainz`, el último de la cara, para que valga una corrección a medias), se buscan sus ediciones en vinilo y la que contiene las canciones confirmadas por Shazam (`shazam` no vacío: las anticipadas no cuentan) con caras consecutivas. Gana la que más contiene; luego, la que las tiene en el orden en que sonaron; luego, la primera de MusicBrainz. Un falso positivo de Shazam a media cara se ignora si quedan al menos 2 que sí están. Los títulos se comparan con la normalización de `reconocer.py` (coletillas, apóstrofos, tildes). Las caras numeradas en romanos («III», como en la edición original de ECM de *The Köln Concert*) se llaman con letras («Cara C», pista 3).
-- **Completa:** la primera canción oída es la primera de la cara y la última, la última. Sin posiciones (disco desconocido, sin edición en vinilo o MusicBrainz caído), es completa si dura al menos 10 min.
-- **Pausa o corte del stream:** a media canción (o en un hueco de menos de 5 s), la cara se descarta. Si llega con 5 s o más de silencio tras la última canción (se acabó la cara y se pausó antes de los 45 s), se juzga como cerrada: se guarda si las posiciones dicen que está completa («cara cerrada (pausa tras el final)» en el log). Sin posiciones, un corte nunca se da por completo.
-- **Solo cuenta lo publicado durante la cara:** el tema que queda de la cara anterior no es una oída de la siguiente.
-- **Se guarda** la primera grabación completa de cada cara. Una incompleta nunca se guarda; una ya grabada se descarta («ya grabada» en el log).
-- **Volver a grabar:** el panel deja el *release group* del último disco en `/opt/dockerapps/vinilo/control/regrabar`. Con esa bandera (menos de 24 h), las caras completas de ese disco sustituyen a las que había; una incompleta conserva la vieja. La bandera se quita sola cuando todas las caras guardadas del disco se han vuelto a grabar, o a las 24 h.
-- **Se desconecta al cerrar la cara**, para que el capturador vuelva al reposo (cuenta oyentes), y no vuelve hasta ver un «En silencio» y después «Sonando» (la aguja levantada y bajada otra vez: en el surco final, `capturar.sh` dice «Sonando» porque su umbral es −50 dB). También se suelta tras 4 min conectado sin cara (canal abierto sin disco).
-- **Sesión:** mientras la emisión no se pare. Numera las caras sin letra («Cara 1», «Cara 2») y agrupa las de un disco desconocido en una carpeta.
+- **Una toma** empieza con la primera ventana por encima de −38 dB (con los 2 s anteriores) y se cierra con 45 s seguidos por debajo de −42 dB («plato parado») o si se corta el stream. Puede ser media cara, una o varias: da igual.
+- **Al cerrar** se leen las líneas del registro de esa toma. El disco es el último que dijo el reconocedor. Si cambias de disco sin 45 s de silencio, cada disco se trata por separado; una línea suelta de otro disco en medio (falso positivo de Shazam) no cuenta. Si la aguja vuelve atrás (una canción anterior, o la misma que vuelve a empezar), esa parte se trata aparte y no duplica nada.
+- **La edición** se elige con todas las canciones oídas (`caras.identificar`: caras consecutivas, orden, falsos positivos y caras en romanos). Si el álbum ya existe, se usa su edición si encaja, para que la numeración no cambie.
+- **Cortes** (`cortes.py`): cada línea del registro da un ancla, el segundo en que empezó esa canción (`captura − offset`). Se corrige el desfase entre lo que oye el reconocedor (MP3) y lo que graba el grabador (FLAC) con los silencios. Las pistas sin ancla se colocan con las duraciones de MusicBrainz.
+- **Solo se corta en silencio** (Hugo): una frontera sin silencio a ±8 s no se corta y esas canciones van juntas. Una cara entera encadenada sale como «01 Cara A» (*Tubular Bells II*); un trozo, con los títulos unidos («You Never Give Me Your Money / Sun King / …»). En una vuelta de disco, cada lado se queda con 2 s de surco.
+- **A medias**: una canción (o un grupo) más corta que su duración de MusicBrainz menos max(5 s, 3 %) se descarta: aguja levantada, pausa, toma empezada a mitad.
+- **El álbum se va llenando**: escuchas una cara y salen sus canciones; otro día la otra, y se añaden. Una canción ya grabada no se vuelve a grabar («ya grabada» en el log).
+- **Volver a grabar**: el panel deja el disco en `/opt/dockerapps/vinilo/control/regrabar`. Con esa bandera (menos de 24 h), las canciones de ese disco sustituyen a las que había. Se quita sola cuando todas las grabadas se han vuelto a grabar, o a las 24 h.
+- **Se desconecta al cerrar la toma**, para que el capturador vuelva al reposo (cuenta oyentes), y no vuelve hasta ver un «En silencio» y después «Sonando» (en el surco final, `capturar.sh` dice «Sonando» porque su umbral es −50 dB). También se suelta tras 4 min conectado sin toma.
 
 ## Operación
 
 ```bash
-docker logs -f vinilo-grabar         # «grabando: …», «cara cerrada (silencio): Cara A, completa, 22:41 → guardada»
+docker logs -f vinilo-grabar    # «A3 Find a Way to My Heart: 6:10, corte alta → guardada», «toma cerrada: 5 guardadas…»
 cat /opt/dockerapps/vinilo-grabar/estado/estado.json
+tail -3 /opt/dockerapps/homepage-status/vinilo-reconocidas.jsonl
 # Tests (sin red):
 docker build -q --target test -t vinilo-grabar-test -f vinilo/grabar/Dockerfile vinilo && docker run --rm vinilo-grabar-test
 # Reconstruir (WUD no la vigila: imagen local):
 docker compose build vinilo-grabar && docker compose up -d vinilo-grabar
 ```
 
-Biblioteca «Vinilos» en Jellyfin (fuera del repo; si se vuelve a crear): tipo `music`, `/media/vinilos`, opciones copiadas de «CD en la bandeja», y después «Escanear todas las bibliotecas» **cuando ya haya al menos una cara grabada**: creada vacía, Jellyfin marcó `/media/vinilos` como «inaccessible or empty» y no hizo caso del refresco de la biblioteca (ni del del grabador) hasta otro escaneo completo con el primer FLAC dentro (2026-11-29). Ni `hugo` ni `otro-usuario` tienen «todas las bibliotecas»: hay que activársela a cada uno (2026-11-29).
+Biblioteca «Vinilos» en Jellyfin (fuera del repo; si se vuelve a crear): tipo `music`, `/media/vinilos`, opciones copiadas de «CD en la bandeja», y después «Escanear todas las bibliotecas» **cuando ya haya algo grabado**: creada vacía, Jellyfin marcó `/media/vinilos` como «inaccessible or empty» y no hizo caso del refresco de la biblioteca hasta otro escaneo completo con el primer FLAC dentro (2026-11-29). Ni `hugo` ni `otro-usuario` tienen «todas las bibliotecas»: hay que activársela a cada uno (2026-11-29).
 
 uid 1000, sin socket de Docker. Clave de Jellyfin en `.env`, `VINILO_GRABAR_JELLYFIN_KEY` (fila `vinilo-grabar` de ApiKeys). MusicBrainz: User-Agent propio, ≥1,5 s entre peticiones, reintentos ante 503 (3, 6 y 9 s), caché por *release group*.

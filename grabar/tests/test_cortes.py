@@ -121,3 +121,13 @@ def test_mas_larga_se_guarda_y_se_marca():
 def test_sin_anclas_es_vacio():
     inicios, sil, dur = toma([3])
     assert cortar(pistas(["A1", "A2"]), [], sil, dur) == []
+
+
+def test_pista_que_no_sono_tras_el_final_esta_fuera():
+    # La toma acaba (plato parado) tras A3; A4 empezaría justo en la cola de
+    # 2 s: no sonó, no es una canción a medias.
+    inicios, sil, dur = toma([3, 3])
+    grupos = cortar(pistas(["A1", "A2", "A3", "A4", "A5"]), [(i, inicios[i]) for i in range(3)],
+                    sil, dur)
+    assert resumen(grupos)[:3] == [([i], "alta", "ok", True) for i in range(3)]
+    assert [g.motivo for g in grupos[3:]] == ["fuera", "fuera"]

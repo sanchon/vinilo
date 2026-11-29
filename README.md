@@ -651,8 +651,8 @@ escuchar») y las imágenes de `img/`. Por dentro solo maneja dos ficheros en
 | `regrabar` | El botón *Volver a grabar este disco* | `vinilo-grabar` sustituye las caras ya grabadas de ese disco (contiene su *release group*; se valida como UUID). La borra el grabador cuando las ha vuelto a grabar todas, o a las 24 h; *No volver a grabarlo* la quita antes |
 
 Con `vinilo-grabar` desplegado, el panel enseña además una línea de grabación
-(«● Grabando: Artista — Álbum» o «Última cara: Cara A de Álbum → guardada
-(21:05)»), leída de `/opt/dockerapps/vinilo-grabar/estado/estado.json`
+(«● Grabando: probablemente Artista — Álbum» o «Última escucha: 5 canciones
+guardadas de Álbum (21:05)»), leída de `/opt/dockerapps/vinilo-grabar/estado/estado.json`
 (montado en `/grabar`). Sin ese fichero no sale nada. Tests del panel:
 `docker run --rm -v ~/microserver/vinilo:/v:ro --entrypoint sh vinilo-local /v/tests/test_control_cgi.sh`.
 

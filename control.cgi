@@ -128,16 +128,18 @@ grabacion=""
 if [ -s "$GRABAR" ]; then
     if [ -e "$REGRABAR" ]; then regrabar=si; else regrabar=no; fi
     grabacion=$(jq -r --arg regrabar "$regrabar" '
-        def res: {"guardada":"guardada","sustituida":"sustituida","ya_grabada":"ya estaba grabada",
-                  "incompleta":"incompleta, descartada","cortada":"cortada, descartada"}[.] // .;
+        (.ultima_toma.cuando // "")[11:16] as $hora |
         (if .grabando then
             "<p class=\"grabacion\">● Grabando"
-            + (if (.grabando.album // "") != "" then ": \(.grabando.artista|@html) — \(.grabando.album|@html)"
-               else " una cara" end) + "</p>"
-         elif .ultima_cara then
-            "<p class=\"grabacion\">Última cara: \(.ultima_cara.nombre|@html)"
-            + (if (.ultimo.album // "") != "" then " de \(.ultimo.album|@html)" else "" end)
-            + " → \(.ultima_cara.resultado|res|@html) (\((.ultima_cara.cuando // "")[11:16]|@html))</p>"
+            + (if (.grabando.album // "") != "" then ": probablemente \(.grabando.artista|@html) — \(.grabando.album|@html)"
+               else "" end) + "</p>"
+         elif .ultima_toma then
+            "<p class=\"grabacion\">Última escucha: "
+            + (.ultima_toma as $u |
+               if $u.resultado == "desconocido" then "disco no reconocido, guardado entero"
+               elif $u.resultado == "nada" then "nada guardado de \($u.album|@html) (ya estaba grabado o a medias)"
+               else "\($u.guardadas) \(if $u.guardadas == 1 then "canción guardada" else "canciones guardadas" end) de \($u.album|@html)" end)
+            + " (\($hora|@html))</p>"
          else "" end)
         + (if (.ultimo.rgid // "") != "" then
             (if $regrabar == "si" then

@@ -94,8 +94,13 @@ def cortar(canciones: list[dict], anclas: list[Ancla], silencios: list[tuple[flo
     inicio = _inicios(n, dur, anclas)
     anclados = sorted({i for i, _ in anclas})
 
-    # Pistas que no caen en la toma (no sonaron): fuera, cada una sola.
-    dentro = [i for i in range(n) if inicio[i] < duracion - 1 and inicio[i] + dur[i] > 1]
+    # Pistas que no caen en la toma (no sonaron): fuera, cada una sola. La
+    # toma va del fin de su silencio inicial (los 2 s previos) al principio
+    # del final (la cola del plato parado).
+    ini_toma = next((b for a, b in silencios if a <= 0.01), 0.0)
+    fin_toma = next((a for a, b in silencios if abs(b - duracion) < 0.01), duracion)
+    dentro = [i for i in range(n)
+              if inicio[i] < fin_toma - 1 and inicio[i] + dur[i] > ini_toma + 1]
 
     # Fronteras: corte en el centro del silencio más cercano, a ±8 s.
     corte: dict[int, tuple[float, float, str]] = {}   # i → (fin de i, inicio de i+1, confianza)

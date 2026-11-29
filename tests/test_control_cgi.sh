@@ -23,11 +23,12 @@ mal()  { echo "FALLA $1"; fallos=$((fallos + 1)); }
 tiene()   { if printf '%s' "$2" | grep -qF -- "$3"; then ok "$1"; else mal "$1 (falta: $3)"; fi; }
 notiene() { if printf '%s' "$2" | grep -qF -- "$3"; then mal "$1 (sobra: $3)"; else ok "$1"; fi; }
 
-ultimo() {  # $1 = rgid
+ultimo() {  # $1 = rgid, $2 = resultado (guardada), $3 = guardadas (5)
     cat > "$T/grabar/estado.json" <<J
 {"grabando": null,
- "ultimo": {"rgid": "$1", "artista": "Phil Collins", "album": "…But Seriously <b>", "caras": ["Cara A"]},
- "ultima_cara": {"nombre": "Cara A", "resultado": "guardada", "cuando": "2026-11-29T21:05:33+01:00"},
+ "ultimo": {"rgid": "$1", "artista": "Phil Collins", "album": "…But Seriously <b>"},
+ "ultima_toma": {"album": "…But Seriously <b>", "guardadas": ${3:-5}, "descartadas": 1, "sin_corte": 0,
+                 "resultado": "${2:-guardada}", "cuando": "2026-11-29T21:05:33+01:00"},
  "actualizado": "2026-11-29T21:05:33+01:00"}
 J
 }
@@ -35,7 +36,7 @@ J
 # 1. Sin estado del grabador: el panel sigue como siempre.
 preparar
 html=$(cgi "")
-notiene "sin grabador no hay línea de grabación" "$html" "Última cara"
+notiene "sin grabador no hay línea de grabación" "$html" "Última escucha"
 notiene "sin grabador no hay botón" "$html" "regrabar"
 tiene   "sin grabador el panel sale" "$html" "Parar la captura"
 
@@ -44,12 +45,20 @@ preparar
 echo '{"grabando":{"artista":"Phil Collins","album":"…But Seriously","desde":"2026-11-29T21:00:00+01:00"},"ultimo":null,"ultima_cara":null,"actualizado":"x"}' \
     > "$T/grabar/estado.json"
 html=$(cgi "")
-tiene "grabando" "$html" "● Grabando: Phil Collins — …But Seriously"
+tiene "grabando" "$html" "● Grabando: probablemente Phil Collins — …But Seriously"
 
 # 3. Última cara y botón; el título va escapado.
 preparar; ultimo "$RGID"
 html=$(cgi "")
-tiene "última cara" "$html" "Última cara: Cara A de …But Seriously &lt;b&gt; → guardada (21:05)"
+tiene "última escucha" "$html" "Última escucha: 5 canciones guardadas de …But Seriously &lt;b&gt; (21:05)"
+preparar; ultimo "$RGID" guardada 1
+tiene "una canción" "$html$(cgi "")" "Última escucha: 1 canción guardada de"
+preparar; ultimo "$RGID" nada 0
+tiene "nada guardado" "$(cgi "")" "Última escucha: nada guardado de …But Seriously &lt;b&gt; (ya estaba grabado o a medias) (21:05)"
+preparar; ultimo "$RGID" desconocido 0
+tiene "desconocido" "$(cgi "")" "Última escucha: disco no reconocido, guardado entero (21:05)"
+preparar; ultimo "$RGID"
+html=$(cgi "")
 tiene "botón volver a grabar" "$html" 'href="?accion=regrabar"'
 tiene "texto del botón" "$html" "⟳ Volver a grabar este disco"
 

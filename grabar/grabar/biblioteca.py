@@ -59,12 +59,6 @@ def nombre_cara(letras: list[str] | None, orden: int) -> str:
     return f"Caras {', '.join(letras[:-1])} y {letras[-1]}"
 
 
-def numero(letras: list[str] | None, orden: int) -> int:
-    """Número de pista: posición de la primera letra (A=1) o el orden."""
-    if letras and len(letras[0]) == 1 and letras[0].isalpha():
-        return ord(letras[0].upper()) - ord("A") + 1
-    return orden
-
 
 def carpeta(raiz: Path, disco: Disco | None, ahora: datetime) -> Path:
     if disco is None:
@@ -81,17 +75,6 @@ def _estado(dir_album: Path) -> dict:
         return {"rgid": None, "caras": {}}
 
 
-def ya_grabadas(dir_album: Path) -> list[str]:
-    return list(_estado(dir_album).get("caras", {}))
-
-
-def decidir(dir_album: Path, nombre: str, completa: bool, regrabar: bool) -> str:
-    """``"guardar"``, ``"sustituir"``, ``"ya_grabada"`` o ``"incompleta"``."""
-    if not completa:
-        return "incompleta"
-    if nombre not in _estado(dir_album).get("caras", {}):
-        return "guardar"
-    return "sustituir" if regrabar else "ya_grabada"
 
 
 def _mmss(s: float) -> str:
@@ -104,49 +87,6 @@ def lista_canciones(canciones: list[dict]) -> str:
                      + (f" ({_mmss(c['duracion'])})" if c.get("duracion") else "")
                      for c in canciones)
 
-
-def guardar(tmp_flac: Path, dir_album: Path, nombre: str, disco: Disco | None,
-            canciones: list[dict], numero: int, duracion: float,
-            portada: bytes | None) -> Path:
-    """Etiqueta *tmp_flac* y lo mueve a ``dir_album/<nombre>.flac``."""
-    f = FLAC(str(tmp_flac))
-    f.delete()
-    f.clear_pictures()
-    album = disco.album if disco else dir_album.name
-    artista = disco.artista if disco else DESCONOCIDO
-    etiquetas = {"title": nombre, "album": album, "artist": artista,
-                 "albumartist": artista, "tracknumber": str(numero)}
-    if disco:
-        etiquetas.update({"date": disco.ano, "musicbrainz_releasegroupid": disco.rgid,
-                          "musicbrainz_albumid": disco.release_id,
-                          "musicbrainz_artistid": disco.artista_id,
-                          "musicbrainz_albumartistid": disco.artista_id})
-    if canciones:
-        lista = lista_canciones(canciones)
-        etiquetas.update({"comment": lista, "description": lista})
-    for k, v in etiquetas.items():
-        if v:
-            f[k] = v
-    if portada:
-        p = Picture()
-        p.type, p.mime, p.data = 3, "image/jpeg", portada
-        f.add_picture(p)
-    f.save()
-
-    dir_album.mkdir(parents=True, exist_ok=True)
-    destino = dir_album / f"{nombre_seguro(nombre)}.flac"
-    os.replace(tmp_flac, destino)
-    if portada and not (dir_album / "cover.jpg").exists():
-        (dir_album / "cover.jpg").write_bytes(portada)
-    e = _estado(dir_album)
-    e["rgid"] = disco.rgid if disco else None
-    e.setdefault("caras", {})[nombre] = {"grabada": datetime.now().isoformat(timespec="seconds"),
-                                        "duracion": duracion}
-    fd, tmp = tempfile.mkstemp(prefix=".vinilo-grabar-", suffix=".json", dir=dir_album)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        json.dump(e, fh, ensure_ascii=False, indent=2)
-    os.replace(tmp, dir_album / ESTADO)
-    return destino
 
 
 # ── Por canciones y grupos (diseño 2026-11-29) ───────────────────────────────
@@ -181,6 +121,10 @@ def _estado_pistas(dir_album: Path) -> dict:
 def pendientes(dir_album: Path, posiciones: list[str], regrabar: bool) -> bool:
     grabadas = _estado_pistas(dir_album)["pistas"]
     return regrabar or any(p not in grabadas for p in posiciones)
+
+
+def posiciones_grabadas(dir_album: Path) -> list[str]:
+    return list(_estado_pistas(dir_album)["pistas"])
 
 
 def release_guardada(dir_album: Path) -> str | None:
