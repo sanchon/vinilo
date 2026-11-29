@@ -137,3 +137,12 @@ def test_guardar_desconocido(tmp_path):
     f = FLAC(str(destino))
     assert f["album"] == [nombre] and f["title"] == [nombre]
     assert f["artist"] == ["Vinilo desconocido"]
+
+
+def test_cancion_borrada_desde_jellyfin_vuelve_a_estar_pendiente(tmp_path):
+    d = bib.carpeta(tmp_path, DISCO, datetime(2026, 11, 29))
+    destino = bib.guardar_grupo(flac(tmp_path / ".trabajo" / "1.flac"), d, DISCO, A[:1],
+                                "Hang In Long Enough", "alta", "t1", None)
+    destino.unlink()
+    assert bib.pendientes(d, ["A1"], False)
+    assert bib.posiciones_grabadas(d) == []

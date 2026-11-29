@@ -113,8 +113,11 @@ def nombre_fichero(primera: dict, titulo: str) -> str:
 
 
 def _estado_pistas(dir_album: Path) -> dict:
+    """El estado del álbum, sin las pistas cuyo fichero ya no está (borradas
+    desde Jellyfin): esas vuelven a grabarse en la próxima escucha."""
     e = _estado(dir_album)
-    e.setdefault("pistas", {})
+    e["pistas"] = {pos: p for pos, p in e.get("pistas", {}).items()
+                   if (dir_album / p.get("fichero", "")).is_file()}
     return e
 
 
