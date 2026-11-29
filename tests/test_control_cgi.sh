@@ -16,6 +16,8 @@ cgi() {
     QUERY_STRING="$1" VINILO_PAUSA="$T/control/pausa" VINILO_FORZAR="$T/control/forzar" \
     VINILO_ESTADO_JSON="$T/estado/vinilo.json" VINILO_TEMA_JSON="$T/estado/vinilo-tema.json" \
     VINILO_GRABAR_ESTADO="$T/grabar/estado.json" VINILO_REGRABAR="$T/control/regrabar" \
+    VINILO_STREAM_URL="https://tocadiscos.example.org/vinilo.mp3" VINILO_ICONO="${CGI%/*}/img/logo.png" \
+    HTTP_HOST="${HOST:-tocadiscos.example.org}" \
         sh "$CGI"
 }
 ok()   { echo "ok   $1"; }
@@ -83,6 +85,50 @@ for malo in '../../etc/passwd' "$RGID; rm -rf /" '822D9247-6059-3716-B1F9-F7B955
     if [ -e "$T/control/regrabar" ]; then mal "rgid malformado no escribe ($malo)"
     else ok "rgid malformado no escribe ($malo)"; fi
 done
+
+# 7. Escuchar: reproductor en la propia página (sigue con la pantalla
+#    bloqueada), no una redirección al stream.
+preparar; : > "$T/control/pausa"
+html=$(cgi "accion=escuchar&fuente=vinilo.mp3")
+tiene   "reproductor" "$html" '<audio id="audio" preload="none" data-src="/vinilo.mp3"'
+tiene   "botón de play" "$html" 'id="play"'
+tiene   "media session" "$html" "navigator.mediaSession"
+notiene "sin refresco (cortaría el audio)" "$html" 'http-equiv="refresh"'
+notiene "público: sin VLC (no pasa por Authelia)" "$html" "vlc-x-callback"
+if [ -e "$T/control/pausa" ]; then mal "escuchar quita la pausa"; else ok "escuchar quita la pausa"; fi
+if [ -e "$T/control/forzar" ]; then ok "escuchar pide la emisión"; else mal "escuchar pide la emisión"; fi
+tiene "FLAC" "$(cgi "accion=escuchar&fuente=vinilo-limpio.flac")" 'data-src="/vinilo-limpio.flac"'
+html=$(HOST=servidor.lan:8010 cgi "accion=escuchar&fuente=vinilo.mp3")
+tiene "LAN: Icecast directo" "$html" 'data-src="http://servidor.lan:8000/vinilo.mp3"'
+tiene "LAN: VLC en iPhone" "$html" "vlc-x-callback://x-callback-url/stream?url=http%3A%2F%2Fservidor.lan%3A8000%2Fvinilo.mp3"
+tiene "LAN: Android elige app" "$html" "intent://servidor.lan:8000/vinilo.mp3#Intent;scheme=http;type=audio/mpeg;end"
+html=$(HOST='x"><script>' cgi "accion=escuchar")
+notiene "host raro no se cuela" "$html" '"><script>'
+
+# 7b. Al pulsar ▶ se vuelve a pedir la emisión (tras una pausa larga el
+#     capturador puede estar en reposo).
+preparar; : > "$T/control/pausa"
+tiene "pedir responde sin cuerpo" "$(cgi "accion=pedir")" "204 No Content"
+if [ -e "$T/control/forzar" ] && [ ! -e "$T/control/pausa" ]; then ok "pedir quita la pausa y fuerza"
+else mal "pedir quita la pausa y fuerza"; fi
+
+# 8. Lo que suena, en JSON, para la pantalla de bloqueo.
+preparar
+echo '{"cancion":"Colours","artista":"Phil Collins","album":"…But Seriously","portada":"https://x/c.jpg","creditos":{}}' > "$T/estado/vinilo-tema.json"
+resp=$(cgi "accion=tema")
+tiene "tema es JSON" "$resp" "Content-Type: application/json"
+tiene "tema lleva la canción" "$resp" '"cancion":"Colours"'
+preparar
+tiene "sin tema, JSON vacío" "$(cgi "accion=tema")" "{}"
+
+# 9. Manifiesto e icono (añadir a la pantalla de inicio).
+resp=$(cgi "accion=manifiesto")
+tiene "manifiesto" "$resp" '"display": "standalone"'
+tiene "manifiesto abre el reproductor" "$resp" '"start_url": "./control.cgi?accion=escuchar&fuente=vinilo.mp3"'
+tiene "icono PNG" "$(cgi "accion=icono" | head -c 200)" "Content-Type: image/png"
+html=$(cgi "")
+tiene "panel enlaza el manifiesto" "$html" '<link rel="manifest" href="?accion=manifiesto">'
+tiene "panel con icono de iOS" "$html" '<link rel="apple-touch-icon" href="?accion=icono">'
 
 rm -rf "$T"
 [ "$fallos" -eq 0 ] && echo "TODO OK" || { echo "$fallos FALLOS"; exit 1; }

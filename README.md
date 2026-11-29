@@ -657,10 +657,23 @@ guardadas de Álbum (21:05)»), leída de `/opt/dockerapps/vinilo-grabar/estado/
 `docker run --rm -v ~/microserver/vinilo:/v:ro --entrypoint sh vinilo-local /v/tests/test_control_cgi.sh`.
 
 `forzar` existe porque en reposo no hay mount y el stream daría 404: al pulsar
-*Escuchar* se pide la emisión, el navegador pasa por una sala de espera de
-unos segundos y para entonces ya está sonando (medido: el mount aparece en
-~8 s). Si el oyente se queda, lo mantiene vivo el recuento de oyentes; si no,
-en `VINILO_IDLE_MIN` se vuelve al reposo.
+*Escuchar* se pide la emisión y se abre el **reproductor** del panel, que
+reintenta cada 2 s hasta que aparece el mount (medido: ~8 s). Si el oyente se
+queda, lo mantiene vivo el recuento de oyentes; si no, en `VINILO_IDLE_MIN` se
+vuelve al reposo.
+
+El reproductor (2026-11-29) es un `<audio>` con Media Session en la propia
+página: sigue sonando con la pantalla bloqueada o en otra app, y la pantalla
+de bloqueo enseña portada, canción y disco (`?accion=tema`, cada 15 s). El ▶
+vuelve a pedir la emisión (`?accion=pedir`), por si tras una pausa larga el
+capturador está en reposo. Por la URL pública el stream va por el mismo origen
+(vale la sesión de Authelia); desde la LAN, a Icecast directo
+(`http://<host>:8000/…`), y entonces ofrece también «Abrir en VLC» (iPhone,
+`vlc-x-callback://`) u «otra app» (Android, `intent://`). Con su manifiesto
+(`?accion=manifiesto`, icono `?accion=icono` = `img/logo.png`) se puede añadir
+a la pantalla de inicio como app; en iOS esa app tiene sus propias cookies y
+pide el login de Authelia una vez. Todo va por el CGI porque, por Traefik,
+el panel solo recibe `/` y `/control…`.
 
 Detalles con su porqué, por si alguien los toca:
 
