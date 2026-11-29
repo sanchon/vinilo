@@ -17,8 +17,8 @@ de la toma (``Cortador.silencios``).
    golpe de la aguja al dar la vuelta) cuentan como uno solo.
 4. Bordes: el primer grupo empieza al final del silencio previo (o en 0); el
    último acaba al empezar el silencio final (o al final de la toma).
-   El corte siempre cae entre el último trozo que Shazam oyó de una pista y
-   el primero de la siguiente; si no hay silencio a ±8 s del inicio previsto
+   El corte siempre cae entre el principio del último trozo que Shazam oyó
+   de una pista y el final del primero de la siguiente; si no hay silencio a ±8 s del inicio previsto
    (offset de Shazam equivocado), vale el silencio más largo entre ambos
    (confianza media).
 5. Cada grupo se compara con la suma de sus duraciones: más corto de
@@ -38,6 +38,7 @@ FRONTERA_S = 8.0
 ALTA_S = 3.0
 BORDE_LIMPIO_S = 3.0
 MARGEN_S = 2.0          # en un silencio largo (vuelta del disco), cada lado se queda con 2 s
+TROZO_S = 12.0          # lo que dura cada trozo que el reconocedor manda a Shazam (VINILO_CLIP_SEG)
 OIDO_TOL_S = 1.0        # margen del desfase entre streams al comparar con lo oído
 JUNTAR_S = 2.0          # silencios separados por ≤2 s de ruido (chasquidos, la aguja al bajar) son uno
 
@@ -128,9 +129,11 @@ def cortar(canciones: list[dict], anclas: list[Ancla], silencios: list[tuple[flo
     for i, j in zip(dentro, dentro[1:]):
         if j != i + 1:
             continue
-        # El corte está entre lo último oído de i y lo primero oído de j.
+        # El corte está entre el principio del último trozo oído de i y el
+        # final del primero oído de j (el principio puede caer antes de que
+        # empiece j: offset negativo).
         lo = max((t for k, t in oidos if k <= i), default=None)
-        hi = min((t for k, t in oidos if k >= j), default=None)
+        hi = min((t + TROZO_S for k, t in oidos if k >= j), default=None)
 
         def entre(s, lo=lo, hi=hi) -> bool:
             return (lo is None or s[0] >= lo - OIDO_TOL_S) and (hi is None or s[1] <= hi + OIDO_TOL_S)

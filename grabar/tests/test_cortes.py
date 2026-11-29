@@ -178,3 +178,16 @@ def test_el_corte_no_salta_por_encima_de_lo_oido():
     assert [g.indices for g in grupos] == [[i] for i in range(6)]
     a, b = sil[3]
     assert abs(grupos[3].inicio - (b - 2)) < 0.01
+
+
+def test_trozo_que_empieza_antes_de_la_cancion():
+    # Köln, 2026-11-29: el primer trozo de «Part II a» empezó en la vuelta
+    # (offset −1: un poco antes que la música). Lo seguro es que el FINAL del
+    # trozo está dentro de la pista, no su principio.
+    inicios, sil, dur = toma([3, 3, 70, 3, 3])
+    anclas = [(i, inicios[i]) for i in range(6)]
+    oidos = [(i, inicios[i] + 100) for i in range(6)]
+    oidos[3] = (3, inicios[3] - 3)
+    grupos = cortar(pistas(["A1", "A2", "A3", "B1", "B2", "B3"]), anclas, sil, dur, oidos)
+    assert [g.indices for g in grupos] == [[i] for i in range(6)]
+    assert grupos[3].confianza == "alta"
