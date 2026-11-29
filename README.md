@@ -646,6 +646,13 @@ escuchar») y las imágenes de `img/`. Por dentro solo maneja dos ficheros en
 | `pausa` | El botón, o el capturador tras 15 min sin señal | Mientras exista, `capturar.sh` no arranca ningún ffmpeg y publica `Pausado` |
 | `forzar` | El enlace *Escuchar* y `canal.ts` | Pide emisión aunque no haya señal. De un solo uso: lo borra el capturador al atenderlo |
 | `canal` | `canal.ts` | vinilo-video arranca el canal aunque no haya señal (vale 90 s desde que se crea) |
+| `regrabar` | El botón *Volver a grabar este disco* | `vinilo-grabar` sustituye las caras ya grabadas de ese disco (contiene su *release group*; se valida como UUID). La borra el grabador cuando las ha vuelto a grabar todas, o a las 24 h; *No volver a grabarlo* la quita antes |
+
+Con `vinilo-grabar` desplegado, el panel enseña además una línea de grabación
+(«● Grabando: Artista — Álbum» o «Última cara: Cara A de Álbum → guardada
+(21:05)»), leída de `/opt/dockerapps/vinilo-grabar/estado/estado.json`
+(montado en `/grabar`). Sin ese fichero no sale nada. Tests del panel:
+`docker run --rm -v ~/microserver/vinilo:/v:ro --entrypoint sh vinilo-local /v/tests/test_control_cgi.sh`.
 
 `forzar` existe porque en reposo no hay mount y el stream daría 404: al pulsar
 *Escuchar* se pide la emisión, el navegador pasa por una sala de espera de

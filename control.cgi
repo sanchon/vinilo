@@ -10,6 +10,10 @@ FORZAR="${VINILO_FORZAR:-/control/forzar}"
 ESTADO="${VINILO_ESTADO_JSON:-/estado/vinilo.json}"
 TEMA="${VINILO_TEMA_JSON:-/estado/vinilo-tema.json}"
 STREAM="${VINILO_STREAM_URL:-/vinilo.mp3}"
+# vinilo-grabar (vinilo/grabar/README.md): su estado y la bandera para volver
+# a grabar el último disco (contiene su release group de MusicBrainz).
+GRABAR="${VINILO_GRABAR_ESTADO:-/grabar/estado.json}"
+REGRABAR="${VINILO_REGRABAR:-/control/regrabar}"
 # Qué escuchar (2026-11-13): canal original o sin pops, en MP3 o FLAC. Solo
 # estos cuatro (lista cerrada: el parámetro viene de la URL). Todos cuelgan
 # de la misma base que STREAM; por Traefik todo lo que no es / ni /control va
@@ -36,6 +40,15 @@ volver() {
 case "${QUERY_STRING:-}" in
     *accion=parar*)    : > "$PAUSA" 2>/dev/null; volver ;;
     *accion=arrancar*) rm -f "$PAUSA" 2>/dev/null; volver ;;
+    *accion=no_regrabar*) rm -f "$REGRABAR" 2>/dev/null; volver ;;
+    *accion=regrabar*)
+        # El rgid viene de un fichero, pero aquí no se escribe nada que no sea
+        # un UUID de MusicBrainz.
+        rgid=$(jq -r '.ultimo.rgid // ""' "$GRABAR" 2>/dev/null)
+        if printf '%s' "$rgid" | grep -Eqx '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'; then
+            printf '%s\n' "$rgid" > "$REGRABAR" 2>/dev/null
+        fi
+        volver ;;
     *accion=escuchar*)
         # En reposo no hay mount y el stream daría 404: se pide la emisión y
         # se manda al oyente a una sala de espera de unos segundos.
@@ -108,6 +121,32 @@ if [ ! -f "$PAUSA" ] && [ "$emision" = "Activa" ] && [ -s "$TEMA" ]; then
         + "</div>"' "$TEMA" 2>/dev/null || true)
 fi
 
+# Grabación (vinilo-grabar): qué graba ahora o cómo acabó la última cara, y
+# el botón de volver a grabar el último disco. Sin estado.json (grabador
+# caído o sin desplegar) no sale nada.
+grabacion=""
+if [ -s "$GRABAR" ]; then
+    if [ -e "$REGRABAR" ]; then regrabar=si; else regrabar=no; fi
+    grabacion=$(jq -r --arg regrabar "$regrabar" '
+        def res: {"guardada":"guardada","sustituida":"sustituida","ya_grabada":"ya estaba grabada",
+                  "incompleta":"incompleta, descartada","cortada":"cortada, descartada"}[.] // .;
+        (if .grabando then
+            "<p class=\"grabacion\">● Grabando"
+            + (if (.grabando.album // "") != "" then ": \(.grabando.artista|@html) — \(.grabando.album|@html)"
+               else " una cara" end) + "</p>"
+         elif .ultima_cara then
+            "<p class=\"grabacion\">Última cara: \(.ultima_cara.nombre|@html)"
+            + (if (.ultimo.album // "") != "" then " de \(.ultimo.album|@html)" else "" end)
+            + " → \(.ultima_cara.resultado|res|@html) (\((.ultima_cara.cuando // "")[11:16]|@html))</p>"
+         else "" end)
+        + (if (.ultimo.rgid // "") != "" then
+            (if $regrabar == "si" then
+                "<p class=\"grabacion\">Se volverá a grabar: \(.ultimo.album|@html)</p>"
+                + "<a class=\"btn gris\" href=\"?accion=no_regrabar\">✕ No volver a grabarlo</a>"
+             else "<a class=\"btn gris\" href=\"?accion=regrabar\">⟳ Volver a grabar este disco</a>" end)
+           else "" end)' "$GRABAR" 2>/dev/null || true)
+fi
+
 if [ -f "$PAUSA" ]; then
     boton='<a class="btn on" href="?accion=arrancar">▶ Arrancar la captura</a>'
 else
@@ -136,6 +175,8 @@ cat <<HTML
          font-weight:600; margin-bottom:10px; }
   .btn.off { background:#3a2326; color:#ffb4b4; border:1px solid #5b3238; }
   .btn.on  { background:#16321f; color:#8ff0b0; border:1px solid #245735; }
+  .btn.gris { background:#1f1f27; color:#c9c9d2; border:1px solid #33333d; font-weight:500; }
+  .grabacion { color:#c9c9d2; font-size:.9rem; margin:0 0 10px; }
   .tema { margin:0 0 22px; }
   .tema img { width:100%; border-radius:10px; display:block; margin-bottom:12px; }
   .tema p { margin:0; }
@@ -159,6 +200,7 @@ cat <<HTML
     <p class="datos">Nivel $nivel · Emisión: $emision</p>
     $tema
     $boton
+    $grabacion
     <p class="elige">Escuchar</p>
     <div class="fuentes">
       <span>Original</span>
