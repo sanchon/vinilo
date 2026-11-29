@@ -142,8 +142,22 @@ class Mundo:
         self.control.mkdir()
         self.lineas, self.avisos, self.estados_json, self.vueltas = [], [], [], []
         self.webhook_ok = True
+        self.en_fondo = False           # ¿se está ejecutando algo «en segundo plano»?
+        self.eds_en_toma = []           # llamadas a ediciones con la toma abierta y fuera del fondo
+
+        def ediciones(rgid):
+            if self.grabador.toma is not None and not self.en_fondo:
+                self.eds_en_toma.append(rgid)
+            return EDICIONES[rgid]
+
+        def fondo(f):
+            self.en_fondo = True
+            try:
+                f()
+            finally:
+                self.en_fondo = False
         deps = g.Deps(estado=self.guion.estado, reconocidas=self.guion.reconocidas,
-                      lector=self.guion.lector, ediciones=lambda rgid: EDICIONES[rgid],
+                      lector=self.guion.lector, ediciones=ediciones, en_segundo_plano=fondo,
                       portada=lambda url: PORTADA,
                       avisar=lambda ruta: self.avisos.append(ruta) or True,
                       ahora=self.guion.ahora, dormir=self.guion.dormir, log=self.lineas.append,
@@ -406,3 +420,12 @@ def test_webhook_caido_no_para_la_grabacion(tmp_path):
     m.webhook_ok = False
     m.correr()
     assert len(m.ficheros()) == 5 and m.log("aviso de dar la vuelta fallido")
+
+
+def test_musicbrainz_nunca_frena_la_lectura(tmp_path):
+    # Con la toma abierta no se puede esperar a MusicBrainz: Icecast echa al
+    # oyente que deja de leer (~4 s de cola). Las ediciones se piden en segundo
+    # plano en cuanto aparece el disco, y el aviso usa solo lo ya traído.
+    m = Mundo(tmp_path, cara(CARA_A) + [(20, "s", None)] + cara(CARA_B) + [(60, "s", None)]).correr()
+    assert m.eds_en_toma == []
+    assert len(m.vueltas) == 2 and len(m.ficheros()) == 10

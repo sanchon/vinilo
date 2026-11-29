@@ -134,6 +134,8 @@ class Deps:
     codificador: Callable[[Path], object] = Codificador
     extraer: Callable[[Path, float, float, Path], None] = extraer
     avisar_vuelta: Callable[[str, str], bool] | None = None   # webhook de HA (aviso.py)
+    en_segundo_plano: Callable[[Callable[[], None]], None] = \
+        lambda f: threading.Thread(target=f, daemon=True).start()
 
 
 def _mmss(s: float) -> str:
@@ -178,6 +180,11 @@ class Grabador:
         self.bandera_mtime: float | None = None
         self.ultimo = None
         self.ultima_toma = None
+        # Ediciones traídas en segundo plano durante la toma: con la toma
+        # abierta no se puede esperar a MusicBrainz (Icecast echa al oyente
+        # que deja de leer, con ~4 s de cola).
+        self._eds: dict[str, list] = {}
+        self._trayendo: set[str] = set()
 
     # ── Ciclo ────────────────────────────────────────────────────────────
 
@@ -267,6 +274,21 @@ class Grabador:
                 lineas.append(dict(l, _t=t - inicio))
         return sorted(lineas, key=lambda l: l["_t"])
 
+    def _traer(self, rgid: str) -> None:
+        if rgid in self._eds or rgid in self._trayendo:
+            return
+        self._trayendo.add(rgid)
+
+        def tarea() -> None:
+            try:
+                self._eds[rgid] = self.d.ediciones(rgid)
+            except OSError:
+                pass
+            finally:
+                self._trayendo.discard(rgid)
+
+        self.d.en_segundo_plano(tarea)
+
     def _provisional(self) -> None:
         """El disco que va diciendo el reconocedor, solo para el panel."""
         t = self.toma
@@ -277,6 +299,7 @@ class Grabador:
         if not con_disco:
             return
         l = con_disco[-1]
+        self._traer(l["musicbrainz"])
         if not t["disco"] or t["disco"]["musicbrainz"] != l["musicbrainz"]:
             t["disco"] = {k: l.get(k) or "" for k in ("musicbrainz", "artista", "album")}
             self.d.log(f"grabando: probablemente {l.get('artista')} — {l.get('album')}")
@@ -300,9 +323,9 @@ class Grabador:
         if not tramos:
             return
         rgid, lineas = tramos[-1]
-        try:
-            eds = self.d.ediciones(rgid)
-        except OSError:
+        eds = self._eds.get(rgid)
+        if eds is None:               # aún no ha llegado: sin aviso esta vez
+            self._traer(rgid)
             return
         pasadas = self._pasadas(rgid, lineas, eds, avisar=False)
         if not pasadas:
