@@ -39,6 +39,9 @@ tocadiscos ──▶ USB (PCM2900C) ──▶ [vinilo] ffmpeg ──▶ [icecast
   `vinilo-reconocer-local`.
 - **`icecast`** — imagen `libretime/icecast`. Contraseñas por variables de
   entorno (`.env`), sin fichero de config.
+- **`vinilo-grabar`** — graba cada cara completa en FLAC en la biblioteca
+  «Vinilos» de Jellyfin (`/srv/vinilos`), escuchando `/vinilo.flac` como un
+  oyente más. Detalle: [`grabar/README.md`](grabar/README.md).
 
 ### Los tres modos del capturador
 
