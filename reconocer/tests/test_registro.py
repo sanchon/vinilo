@@ -1,7 +1,7 @@
 """Tests de registro.py: el registro de lo que reconoce Shazam (solo stdlib).
 
 Se ejecutan con la imagen de tests de vinilo-grabar (trae pytest):
-  docker run --rm -v ~/microserver/vinilo/reconocer:/r -w /r vinilo-grabar-test python -m pytest -q tests
+  docker run --rm --user 1000:1000 -e PYTHONDONTWRITEBYTECODE=1 -v ~/microserver/vinilo/reconocer:/r -w /r vinilo-grabar-test python -m pytest -q -p no:cacheprovider tests
 """
 
 import json
