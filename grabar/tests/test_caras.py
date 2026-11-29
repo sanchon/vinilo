@@ -91,3 +91,25 @@ def test_sin_edicion_en_vinilo_es_none():
     solo_cd = [r for r in EDICIONES
                if all("Vinyl" not in (m.get("format") or "") for m in r["media"])]
     assert identificar(solo_cd, CARA_A) is None
+
+
+KOLN = json.loads((Path(__file__).parent / "fixtures" / "rg_koln_concert.json")
+                  .read_text())["releases"]          # 1.ª: caras I–IV (ECM, 1975); 2.ª: A–D
+
+
+def test_caras_en_romanos_se_llaman_con_letras():
+    # The Köln Concert: una parte por cara. La edición original numera las
+    # caras I–IV; sin traducir saldría «Cara III» (2026-11-29).
+    cara = identificar(KOLN[:1], ["Köln, January 24, 1975, Part II b (Live)"])
+    assert cara.letras == ["C"] and cara.completa
+    assert cara.canciones == [{"posicion": "III", "titulo": "Köln, January 24, 1975, Part II b",
+                               "duracion": cara.canciones[0]["duracion"]}]
+    juntas = identificar(KOLN[:1], ["Köln, January 24, 1975, Part I (Live)",
+                                    "Köln, January 24, 1975, Part II a (Live)"])
+    assert juntas.letras == ["A", "B"] and juntas.completa
+
+
+def test_letra_romana_con_numero_es_una_letra():
+    from grabar.caras import _letra
+    assert _letra("III") == "C" and _letra("IV") == "D" and _letra("I") == "A"
+    assert _letra("I3") == "I" and _letra("A1") == "A" and _letra("C") == "C"

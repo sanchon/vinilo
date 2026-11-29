@@ -53,9 +53,19 @@ def clave(titulo: str) -> str:
     return _normalizar(_titulo_para_buscar(titulo or ""))
 
 
+_ROMANOS = {"I": "A", "II": "B", "III": "C", "IV": "D", "V": "E", "VI": "F", "VII": "G",
+            "VIII": "H", "IX": "I", "X": "J"}
+
+
 def _letra(numero: str) -> str | None:
+    """Letra de la cara: «A1» → A. Las caras en romanos («III», como en la
+    edición original de The Köln Concert) se traducen a letras (III → C)."""
     m = re.match(r"([A-Za-z]+)\d*$", (numero or "").strip())
-    return m.group(1).upper() if m else None
+    if not m:
+        return None
+    letra = m.group(1).upper()
+    solo_cara = m.group(0) == m.group(1)          # «III», no «I3» (cara I de una caja)
+    return _ROMANOS.get(letra, letra) if solo_cara else letra
 
 
 def _pistas_en_vinilo(release: dict) -> list[dict]:
