@@ -13,7 +13,8 @@ de la toma (``Cortador.silencios``).
    del inicio previsto de la pista siguiente y corta en su centro. Sin
    silencio no se corta: las dos pistas van en el mismo grupo. En un silencio
    de más de 4 s (vuelta del disco) cada lado se queda con 2 s y el resto se
-   descarta.
+   descarta. Los silencios separados por ≤2 s de ruido (los chasquidos y el
+   golpe de la aguja al dar la vuelta) cuentan como uno solo.
 4. Bordes: el primer grupo empieza al final del silencio previo (o en 0); el
    último acaba al empezar el silencio final (o al final de la toma).
 5. Cada grupo se compara con la suma de sus duraciones: más corto de
@@ -33,6 +34,7 @@ FRONTERA_S = 8.0
 ALTA_S = 3.0
 BORDE_LIMPIO_S = 3.0
 MARGEN_S = 2.0          # en un silencio largo (vuelta del disco), cada lado se queda con 2 s
+JUNTAR_S = 2.0          # silencios separados por ≤2 s de ruido (chasquidos, la aguja al bajar) son uno
 
 
 @dataclass
@@ -53,6 +55,16 @@ def _cara(posicion: str) -> str:
 def _distancia(x: float, tramo: tuple[float, float]) -> float:
     a, b = tramo
     return 0.0 if a <= x <= b else min(abs(x - a), abs(x - b))
+
+
+def _juntar(silencios) -> list[tuple[float, float]]:
+    juntos: list[tuple[float, float]] = []
+    for a, b in sorted(silencios):
+        if juntos and a - juntos[-1][1] <= JUNTAR_S:
+            juntos[-1] = (juntos[-1][0], max(juntos[-1][1], b))
+        else:
+            juntos.append((a, b))
+    return juntos
 
 
 def _desfase(anclas: list[Ancla], silencios) -> float:
@@ -87,6 +99,7 @@ def cortar(canciones: list[dict], anclas: list[Ancla], silencios: list[tuple[flo
            duracion: float) -> list[Grupo]:
     if not anclas or not canciones:
         return []
+    silencios = _juntar(silencios)
     n = len(canciones)
     dur = [float(c.get("duracion") or 0.0) for c in canciones]
     d = _desfase(anclas, silencios)

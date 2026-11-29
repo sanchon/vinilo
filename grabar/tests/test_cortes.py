@@ -131,3 +131,19 @@ def test_pista_que_no_sono_tras_el_final_esta_fuera():
                     sil, dur)
     assert resumen(grupos)[:3] == [([i], "alta", "ok", True) for i in range(3)]
     assert [g.motivo for g in grupos[3:]] == ["fuera", "fuera"]
+
+
+def test_vuelta_con_chasquidos_es_un_solo_silencio():
+    # Los chasquidos de la aguja al dar la vuelta parten el silencio en trozos
+    # (ventanas sueltas por encima del umbral). Cuenta como uno: cada
+    # canción se queda con 2 s y los crujidos se descartan.
+    inicios, sil, dur = toma([3, 3, 120, 3, 3])
+    a, b = next(s for s in sil if s[1] - s[0] == 120)
+    # Huecos de 0,5 s, 1 s y 1,5 s (el golpe de la aguja al bajar, Köln 2026-11-29).
+    trozos = [(a, a + 30), (a + 30.5, a + 70), (a + 71, a + 117), (a + 118.5, b)]
+    sil = [s for s in sil if s != (a, b)] + trozos
+    sil.sort()
+    anclas = [(i, inicios[i]) for i in (0, 2, 3, 5)]
+    grupos = cortar(pistas(["A1", "A2", "A3", "B1", "B2", "B3"]), anclas, sil, dur)
+    assert resumen(grupos) == [([i], "alta", "ok", True) for i in range(6)]
+    assert abs(grupos[2].fin - (a + 2)) < 0.01 and abs(grupos[3].inicio - (b - 2)) < 0.01
