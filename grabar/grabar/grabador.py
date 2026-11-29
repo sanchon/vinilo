@@ -234,7 +234,7 @@ class Grabador:
         ahora = self.d.ahora()
         if cara is None:
             return
-        if motivo != "silencio":
+        if motivo == "corte":
             cara["cod"].descartar()
             self.d.log("stream cortado a media cara: la descarto")
             self.ultima_cara = {"nombre": "—", "resultado": "cortada",
@@ -262,7 +262,10 @@ class Grabador:
         if cara_mb:
             completa, letras, canciones = cara_mb.completa, cara_mb.letras, cara_mb.canciones
         else:
-            completa, letras, canciones = duracion >= self.min_s, None, []
+            # Tras una pausa no se sabe si la cara había acabado: sin posiciones,
+            # un corte nunca se da por completo.
+            completa = motivo == "silencio" and duracion >= self.min_s
+            letras, canciones = None, []
 
         self.sesion[rgid] = self.sesion.get(rgid, 0) + 1
         nombre = bib.nombre_cara(letras, self.sesion[rgid])
@@ -300,7 +303,8 @@ class Grabador:
                 self._sustituida(rgid, nombre, dir_album)
         else:
             cara["tmp"].unlink(missing_ok=True)
-        self.d.log(f"cara cerrada (silencio): {nombre}, "
+        como = "silencio" if motivo == "silencio" else "pausa tras el final"
+        self.d.log(f"cara cerrada ({como}): {nombre}, "
                    f"{'completa' if completa else 'incompleta'}, {_mmss(duracion)} → {texto}")
         if disco and rgid:
             self.ultimo = {"rgid": rgid, "artista": disco.artista, "album": disco.album,

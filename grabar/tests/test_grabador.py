@@ -356,3 +356,23 @@ def test_surco_final_no_reconecta_hasta_levantar_la_aguja(tmp_path):
     assert m.guion.lectores == 1
     m.correr()
     assert m.guion.lectores == 2 and (m.album / "Cara B.flac").exists()
+
+
+def test_pausa_tras_acabar_la_cara_la_guarda_si_es_completa(tmp_path):
+    # Hugo levanta la aguja y pausa a los 10 s de acabar la cara.
+    m = Mundo(tmp_path, cara(CARA_A) + [(50, "s", None)])
+    m.guion.pausa_en = int((5 * 13 + 10) * BYTES_POR_S)
+    m.correr()
+    assert (m.album / "Cara A.flac").exists()
+    assert m.log("cara cerrada (pausa tras el final): Cara A, completa")
+
+
+def test_pausa_tras_el_silencio_sin_posiciones_se_descarta(tmp_path):
+    # Sin posiciones no se sabe si acabó: un corte nunca se da por completo.
+    sin = {"cancion": "", "artista": "", "album": "", "ano": "", "portada": "", "shazam": "",
+           "musicbrainz": ""}
+    m = Mundo(tmp_path, [(30, "m", sin), (50, "s", None)])
+    m.guion.pausa_en = int(40 * BYTES_POR_S)
+    m.correr()
+    assert not (m.raiz / "Vinilo desconocido").exists()
+    assert m.log("incompleta")

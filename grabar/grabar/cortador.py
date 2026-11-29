@@ -31,13 +31,17 @@ SILENCIO_DB = -42.0
 CIERRE_S = 45
 PREVIO_S = 2
 COLA_S = 2
+# Un corte con al menos esto de silencio retenido llega tras el final de una
+# canción, no a media canción (los huecos entre canciones son de 2–4 s).
+CORTE_EN_SILENCIO_S = 5
 
 _VENTANA = int(BYTES_POR_S * VENTANA_S)
 _V_CIERRE = int(CIERRE_S / VENTANA_S)
 _V_PREVIO = int(PREVIO_S / VENTANA_S)
 _V_COLA = int(COLA_S / VENTANA_S)
+_V_CORTE_EN_SILENCIO = int(CORTE_EN_SILENCIO_S / VENTANA_S)
 
-Evento = tuple  # ("empieza", None) | ("audio", bytes) | ("cierra", "silencio" | "corte")
+Evento = tuple  # ("empieza", None) | ("audio", bytes) | ("cierra", "silencio" | "corte" | "corte_en_silencio")
 
 
 def nivel_db(bloque: bytes) -> float:
@@ -73,10 +77,16 @@ class Cortador:
         return eventos
 
     def cortar(self) -> list[Evento]:
-        """El stream se ha acabado: si había cara, se cierra como cortada."""
-        grabando = self._grabando
+        """El stream se ha acabado: si había cara, se cierra como cortada
+        (``"corte"``), o como ``"corte_en_silencio"`` si llevaba ya
+        ``CORTE_EN_SILENCIO_S`` de silencio (se pausó tras acabar la cara)."""
+        grabando, silencio = self._grabando, self._silencio
         self.__init__()
-        return [("cierra", "corte")] if grabando else []
+        if not grabando:
+            return []
+        if len(silencio) >= _V_CORTE_EN_SILENCIO:
+            return [("audio", b"".join(silencio[:_V_COLA])), ("cierra", "corte_en_silencio")]
+        return [("cierra", "corte")]
 
     def _ventana(self, v: bytes) -> list[Evento]:
         db = nivel_db(v)

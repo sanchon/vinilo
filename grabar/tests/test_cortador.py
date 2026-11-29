@@ -116,3 +116,19 @@ def test_bloques_de_tamano_arbitrario():
             esperado = res
         assert res == esperado
     assert esperado[0] == [("empieza", None), ("cierra", "silencio"), ("empieza", None)]
+
+
+def test_corte_tras_el_final_de_la_cara_no_es_a_media_cara():
+    # Se acaba la cara y se pausa antes de los 45 s: el corte llega con ≥5 s
+    # de silencio retenido. Se cierra como «corte_en_silencio», con su cola.
+    c = Cortador()
+    ev = pasar(c, musica(30) + surco(10))
+    fin = c.cortar()
+    assert tipos(ev + fin) == [("empieza", None), ("cierra", "corte_en_silencio")]
+    assert abs(segundos_de_audio(ev + fin) - 32) < 1e-9
+
+
+def test_corte_en_un_hueco_corto_es_a_media_cara():
+    c = Cortador()
+    pasar(c, musica(30) + surco(3))
+    assert tipos(c.cortar()) == [("cierra", "corte")]
