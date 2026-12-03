@@ -90,6 +90,11 @@ SILENCIO_LARGO_SEG="${VINILO_SILENCIO_LARGO_SEG:-45}"
 # Se reanuda desde el panel o abriendo el canal en Jellyfin (canal.ts).
 # Petición de Hugo (2026-11-08). 0 = nunca.
 AUTOPAUSA_MIN="${VINILO_AUTOPAUSA_MIN:-15}"
+# Para no contar como espectador una conexión huérfana de Jellyfin
+# (hay_oyentes_reales): clientes de Icecast y sesiones de Jellyfin.
+ICECAST_ADMIN_PASSWORD="${ICECAST_ADMIN_PASSWORD:-}"
+JELLYFIN="${VINILO_JELLYFIN_URL:-http://jellyfin:8096}"
+JELLYFIN_KEY="${VINILO_JELLYFIN_KEY:-}"
 # Cada cuánto se revisa si hay que cambiar de modo.
 SONDEO="${VINILO_SONDEO_SEG:-2}"
 ESPERA="${VINILO_ESPERA_SEG:-5}"
@@ -364,12 +369,52 @@ hay_senal() {
 # reposo, por muy callado que esté el disco.
 # Oyentes de verdad: descuenta a vinilo-video, que escucha un MP3 por cada
 # canal de vídeo que existe (original y sin pops: uno por mount .ts).
+#
+# Los del canal (.ts) se miran aparte: Jellyfin abre una sola conexión por
+# canal y a veces no la cierra al cambiar el cliente a otra cosa (2026-12-01:
+# MPV Shim pasó del canal a un concierto y la conexión siguió abierta 32 h, sin
+# pausa automática). Una conexión de Jellyfin solo cuenta si alguna sesión de
+# Jellyfin está reproduciendo un canal de TV (solo existen los del vinilo).
+# Si falta una clave o falla una consulta, se cuenta como oyente: mejor no
+# pausar que cortarle el canal a alguien.
+icecast_auth() {
+    printf 'Authorization: Basic %s' "$(printf 'admin:%s' "$ICECAST_ADMIN_PASSWORD" | base64 | tr -d '\n')"
+}
+
+# ¿Hay en algún .ts un oyente que no sea una conexión huérfana de Jellyfin?
+hay_espectadores_reales() {
+    [ -n "$ICECAST_ADMIN_PASSWORD" ] && [ -n "$JELLYFIN_KEY" ] || return 0
+    for mount in $1; do
+        clientes=$(wget -q -O - --timeout=4 --header "$(icecast_auth)" \
+            "http://$ICECAST/admin/listclients?mount=$mount" 2>/dev/null) || return 0
+        uas=$(printf '%s' "$clientes" | grep -o '<useragent>[^<]*' | sed 's/<useragent>//')
+        [ -n "$uas" ] || continue
+        # Alguien que no es Jellyfin (VLC, una app de radio...): real.
+        printf '%s\n' "$uas" | grep -qv '^Jellyfin-Server' && return 0
+        # Solo Jellyfin: real si alguna sesión ve un canal de TV.
+        n=$(wget -q -O - --timeout=4 \
+                --header "Authorization: MediaBrowser Token=\"$JELLYFIN_KEY\"" \
+                "$JELLYFIN/Sessions?activeWithinSeconds=86400" 2>/dev/null \
+            | jq -r '[.[] | select(.NowPlayingItem.Type == "TvChannel")] | length' 2>/dev/null)
+        case "$n" in ''|*[!0-9]*) return 0 ;; esac
+        [ "$n" -gt 0 ] && return 0
+        log_cambio "Conexión de Jellyfin a $mount sin nadie viendo el canal: no la cuento."
+    done
+    return 1
+}
+
 hay_oyentes_reales() {
-    total=$(wget -q -O - --timeout=4 "http://$ICECAST/status-json.xsl" 2>/dev/null \
-        | jq -r '[.icestats.source] | flatten
-                 | (map(.listeners // 0) | add // 0)
+    st=$(wget -q -O - --timeout=4 "http://$ICECAST/status-json.xsl" 2>/dev/null) || return 0
+    audio=$(printf '%s' "$st" | jq -r '[.icestats.source] | flatten
+                 | ([.[] | select((.listenurl // "") | endswith(".ts") | not) | .listeners // 0] | add // 0)
                    - ([.[] | select((.listenurl // "") | endswith(".ts"))] | length)' 2>/dev/null)
-    [ -n "$total" ] && [ "$total" -gt 0 ] 2>/dev/null
+    case "$audio" in ""|*[!0-9-]*) return 0 ;; esac
+    [ "$audio" -gt 0 ] && return 0
+    canales=$(printf '%s' "$st" | jq -r '[.icestats.source] | flatten | .[]
+                 | select((.listenurl // "") | endswith(".ts")) | select((.listeners // 0) > 0)
+                 | .listenurl | sub("^https?://[^/]+"; "")' 2>/dev/null)
+    [ -n "$canales" ] || return 1
+    hay_espectadores_reales "$canales"
 }
 
 hay_oyentes() {

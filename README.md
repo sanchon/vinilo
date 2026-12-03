@@ -64,7 +64,19 @@ ese momento hay alguien escuchando o viendo el canal, espera) se pone **en
 pausa él solo** (la misma bandera que el botón;
 petición de Hugo, 2026-11-08). Al contar oyentes descuenta a `vinilo-video`,
 que escucha el MP3 mientras el canal existe: la primera versión los contaba
-y el contador no empezaba hasta que se paraba el canal (~20 min reales). De la pausa se sale con el panel o **abriendo
+y el contador no empezaba hasta que se paraba el canal (~20 min reales).
+Tampoco cuenta una conexión de Jellyfin a un `.ts` si ninguna sesión de
+Jellyfin está reproduciendo un canal de TV: Jellyfin abre una conexión por
+canal y a veces no la cierra cuando el cliente cambia a otra cosa (el
+2026-12-01 MPV Shim pasó del canal a un concierto y la conexión siguió viva
+32 h, emitiendo silencio y sin pausa). Para distinguirla, `capturar.sh`
+consulta la lista de clientes de Icecast (`ICECAST_ADMIN_PASSWORD`, por el
+user-agent `Jellyfin-Server`) y las sesiones de Jellyfin
+(`VINILO_JELLYFIN_KEY`); si falta una clave o falla una consulta, cuenta
+como oyente (prefiere no pausar a cortar a alguien). Una conexión huérfana
+que ya esté abierta se cierra con `POST /LiveStreams/Close?liveStreamId=…`
+(el id sale en `docker logs jellyfin | grep 'Closing live stream\|LiveStreamId'`).
+De la pausa se sale con el panel o **abriendo
 el canal** (Jellyfin o VLC, ver `canal.ts`).
 
 **Arranque rápido**: en reposo no espera a la medida de 15 s. La medida fina
