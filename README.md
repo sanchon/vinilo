@@ -41,7 +41,7 @@ tocadiscos ──▶ USB (PCM2900C) ──▶ [vinilo] ffmpeg ──▶ [icecast
   entorno (`.env`), sin fichero de config.
 - **`vinilo-grabar`** — graba cada cara completa en FLAC en la biblioteca
   «Vinilos» de Jellyfin (`/srv/vinilos`), escuchando `/vinilo.flac` como un
-  oyente más. Detalle: [`grabar/README.md`](grabar/README.md).
+  oyente más; cada toma la revisa pi (`vinilo-revisor`, servicio de usuario en srv3) antes de guardarla. Detalle: [`grabar/README.md`](grabar/README.md) y [`revisor/README.md`](revisor/README.md).
 
 ### Los tres modos del capturador
 

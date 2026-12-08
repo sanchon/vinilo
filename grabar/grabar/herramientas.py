@@ -6,7 +6,8 @@ La carpeta lleva un ``encargo.json`` (ver ``vinilo/grabar/README.md``) cuyo
 ``flac`` es una ruta del host; aquí se traduce a la del contenedor. Cada
 orden escribe a stdout texto compacto para un LLM y sale con 0; un fallo es
 una línea ``ERROR: …`` y salida 1. El agente solo lee: nada se escribe en la
-biblioteca (solo ``shazam.json`` en la carpeta del encargo y la caché).
+biblioteca (solo ``shazam.json`` y su cerrojo ``shazam.lock`` en la carpeta
+del encargo, y la caché).
 """
 
 from __future__ import annotations
