@@ -28,6 +28,7 @@ T0 = datetime(2026, 11, 29, 20, 0, tzinfo=timezone(timedelta(hours=1)))
 RGID = "822d9247-6059-3716-b1f9-f7b95526f721"
 OTRO = "11111111-2222-3333-4444-555555555555"
 RECOPILATORIO = "99999999-8888-7777-6666-555555555555"
+PRIMER_LP = "77777777-6666-5555-4444-333333333333"
 S = 20.0          # duración de cada canción
 CARA_A = ["Uno", "Dos", "Tres", "Cuatro", "Cinco"]
 CARA_B = ["Seis", "Siete", "Ocho", "Nueve", "Diez"]
@@ -46,7 +47,8 @@ def release(rid, caras, artista="Phil Collins"):
 
 EDICIONES = {RGID: [release("lp-1", {"A": CARA_A, "B": CARA_B})],
              OTRO: [release("lp-2", {"A": ["Alfa", "Beta", "Gamma"]}, artista="Otro")],
-             RECOPILATORIO: [release("lp-3", {"A": ["Tres", "Zeta"]}, artista="Varios")]}
+             RECOPILATORIO: [release("lp-3", {"A": ["Tres", "Zeta"]}, artista="Varios")],
+             PRIMER_LP: [release("lp-4", {"A": ["Dos", "Uno", "Omega"]})]}
 
 
 def _medio_s(db, ruido):
@@ -253,6 +255,16 @@ def test_linea_suelta_de_otro_disco_no_parte(tmp_path):
     m = Mundo(tmp_path, cara(titulos) + [(50, "s", None)]).correr()
     assert len(m.ficheros()) == 5
     assert not (m.raiz / "Varios").exists()
+
+
+def test_primeras_canciones_atribuidas_a_otro_disco(tmp_path):
+    # The Immaculate Collection, 2026-12-08: el reconocedor dio las primeras
+    # canciones de la cara A como del primer LP (que también las tiene) hasta
+    # acertar con el disco. Son del disco que vino después.
+    titulos = [cancion(t, rgid=PRIMER_LP, album="Primer LP") for t in CARA_A[:2]] + CARA_A[2:]
+    m = Mundo(tmp_path, cara(titulos) + [(50, "s", None)]).correr()
+    assert len(m.ficheros()) == 5
+    assert not (m.raiz / "Phil Collins" / "Primer LP (1989)").exists()
 
 
 def test_cambio_de_disco_en_la_toma(tmp_path):

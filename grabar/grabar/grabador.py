@@ -375,7 +375,7 @@ class Grabador:
         """Corta y guarda la toma. Devuelve el álbum (el último), o None si no
         se reconoció ningún disco (entonces va entera a «Vinilo desconocido»)."""
         segmentos = []
-        for rgid, lineas in _tramos(self._lineas(inicio, inicio + duracion)):
+        for rgid, lineas in self._reasignar(_tramos(self._lineas(inicio, inicio + duracion))):
             if not rgid:
                 continue
             try:
@@ -404,6 +404,26 @@ class Grabador:
         for seg, w0, w1 in zip(segmentos, cortes, cortes[1:]):
             album = self._guardar_segmento(toma, seg, w0, w1, silencios, cuenta)
         return album
+
+    def _reasignar(self, tramos: list[tuple[str, list[dict]]]) -> list[tuple[str, list[dict]]]:
+        """Un tramo cuyas canciones están todas en una edición en vinilo del
+        disco del tramo siguiente es de ese disco: el reconocedor tardó en dar
+        con él (*The Immaculate Collection*, 2026-12-08: «Holiday» y «Lucky
+        Star» salieron del primer LP de Madonna y «Borderline» de otro
+        recopilatorio, y se perdió la cara A)."""
+        tramos = list(tramos)
+        for k in range(len(tramos) - 2, -1, -1):
+            (rgid, lineas), (sig, siguientes) = tramos[k], tramos[k + 1]
+            if not rgid or not sig or rgid == sig:
+                continue
+            try:
+                eds = self.d.ediciones(sig)
+            except OSError:
+                continue
+            claves = {clave(l["cancion"]) for l in lineas}
+            if any(claves <= {clave(p["titulo"]) for p in _pistas_en_vinilo(r)} for r in eds):
+                tramos[k:k + 2] = [(sig, lineas + siguientes)]
+        return tramos
 
     def _pasadas(self, rgid: str, lineas: list[dict], eds: list, avisar: bool = True) -> list[dict]:
         """Las pasadas de un disco: se parte cuando la aguja vuelve atrás (una

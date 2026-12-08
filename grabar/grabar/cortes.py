@@ -8,7 +8,9 @@ de la toma (``Cortador.silencios``).
 1. Desfase entre streams: mediana de (fin del silencio más cercano − ancla),
    en las anclas con un silencio que acabe a ±5 s; 0 si no hay ninguna.
 2. Inicio previsto de cada pista: la mediana de sus anclas; sin ancla, desde
-   la vecina sumando o restando duraciones.
+   la vecina sumando o restando duraciones, primero desde una vecina de la
+   misma cara (el silencio de la vuelta no está en MusicBrainz: *The
+   Immaculate Collection*, 2026-12-08, con B1–B3 sin reconocer).
 3. Solo se corta en silencio (Hugo): cada frontera busca un silencio a ±8 s
    del inicio previsto de la pista siguiente y corta en su centro. Sin
    silencio no se corta: las dos pistas van en el mismo grupo. En un silencio
@@ -20,9 +22,13 @@ de la toma (``Cortador.silencios``).
    El corte siempre cae entre el principio del último trozo que Shazam oyó
    de una pista y el final del primero de la siguiente; si no hay silencio a ±8 s del inicio previsto
    (offset de Shazam equivocado), vale el silencio más largo entre ambos
-   (confianza media).
+   (confianza media). Cada corte va después del anterior: un silencio ya
+   usado no vale para la frontera siguiente.
 5. Cada grupo se compara con la suma de sus duraciones: más corto de
-   max(5 s, 3 %) es una canción a medias y no se guarda.
+   max(5 s, 3 %) es una canción a medias y no se guarda, salvo que Shazam
+   la oyera del principio al final (un trozo en sus primeros 30 s y otro en
+   sus últimos 30 s; 15 % de la canción si es más corta): entonces lo que falta es una entrada o un final por
+   debajo del umbral de silencio (*Rescue Me*, 2026-12-08).
 """
 
 from __future__ import annotations
@@ -41,6 +47,7 @@ MARGEN_S = 2.0          # en un silencio largo (vuelta del disco), cada lado se 
 TROZO_S = 12.0          # lo que dura cada trozo que el reconocedor manda a Shazam (VINILO_CLIP_SEG)
 OIDO_TOL_S = 1.0        # margen del desfase entre streams al comparar con lo oído
 JUNTAR_S = 2.0          # silencios separados por ≤2 s de ruido (chasquidos, la aguja al bajar) son uno
+ENTERA_S = 30.0         # oída en sus primeros y en sus últimos 30 s (15 % si es corta): sonó entera
 
 
 @dataclass
@@ -82,23 +89,38 @@ def _desfase(anclas: list[Ancla], silencios) -> float:
     return median(medidas) if medidas else 0.0
 
 
-def _inicios(n: int, duraciones: list[float], anclas: list[Ancla]) -> list[float]:
+def _inicios(n: int, duraciones: list[float], anclas: list[Ancla],
+             caras: list[str]) -> list[float]:
     por_pista: dict[int, list[float]] = {}
     for i, t in anclas:
         por_pista.setdefault(i, []).append(t)
     inicio: list[float | None] = [median(por_pista[i]) if i in por_pista else None
                                   for i in range(n)]
-    for i in range(1, n):
-        if inicio[i] is None and inicio[i - 1] is not None:
-            inicio[i] = inicio[i - 1] + duraciones[i - 1]
-    for i in range(n - 2, -1, -1):
-        if inicio[i] is None and inicio[i + 1] is not None:
-            inicio[i] = inicio[i + 1] - duraciones[i]
+    for misma_cara in (True, False):
+        for i in range(1, n):
+            if inicio[i] is None and inicio[i - 1] is not None and \
+                    (not misma_cara or caras[i] == caras[i - 1]):
+                inicio[i] = inicio[i - 1] + duraciones[i - 1]
+        for i in range(n - 2, -1, -1):
+            if inicio[i] is None and inicio[i + 1] is not None and \
+                    (not misma_cara or caras[i] == caras[i + 1]):
+                inicio[i] = inicio[i + 1] - duraciones[i]
     return inicio  # type: ignore[return-value]
 
 
 def _tolerancia(ref: float) -> float:
     return max(5.0, 0.03 * ref)
+
+
+def _entera(indices: list[int], inicio: list[float], dur: list[float], oidos: list[Ancla]) -> bool:
+    """Shazam oyó el grupo al principio de su primera pista y al final de la
+    última (un trozo dura TROZO_S)."""
+    primera, ultima = indices[0], indices[-1]
+    margen = min(ENTERA_S, 0.15 * dur[primera]), min(ENTERA_S, 0.15 * dur[ultima])
+    al_principio = [t - inicio[primera] for k, t in oidos if k == primera]
+    al_final = [t + TROZO_S - inicio[ultima] for k, t in oidos if k == ultima]
+    return bool(al_principio and al_final) and min(al_principio) <= margen[0] \
+        and max(al_final) >= dur[ultima] - margen[1]
 
 
 def cortar(canciones: list[dict], anclas: list[Ancla], silencios: list[tuple[float, float]],
@@ -113,7 +135,7 @@ def cortar(canciones: list[dict], anclas: list[Ancla], silencios: list[tuple[flo
     d = _desfase(anclas, silencios)
     anclas = [(i, t + d) for i, t in anclas]
     oidos = [(i, t + d) for i, t in oidos] if oidos else []
-    inicio = _inicios(n, dur, anclas)
+    inicio = _inicios(n, dur, anclas, [_cara(c.get("posicion", "")) for c in canciones])
     anclados = sorted({i for i, _ in anclas})
 
     # Pistas que no caen en la toma (no sonaron): fuera, cada una sola. La
@@ -126,6 +148,7 @@ def cortar(canciones: list[dict], anclas: list[Ancla], silencios: list[tuple[flo
 
     # Fronteras: corte en el centro del silencio más cercano, a ±8 s.
     corte: dict[int, tuple[float, float, str]] = {}   # i → (fin de i, inicio de i+1, confianza)
+    previo = float("-inf")          # inicio del grupo que dejó el último corte
     for i, j in zip(dentro, dentro[1:]):
         if j != i + 1:
             continue
@@ -135,8 +158,9 @@ def cortar(canciones: list[dict], anclas: list[Ancla], silencios: list[tuple[flo
         lo = max((t for k, t in oidos if k <= i), default=None)
         hi = min((t + TROZO_S for k, t in oidos if k >= j), default=None)
 
-        def entre(s, lo=lo, hi=hi) -> bool:
-            return (lo is None or s[0] >= lo - OIDO_TOL_S) and (hi is None or s[1] <= hi + OIDO_TOL_S)
+        def entre(s, lo=lo, hi=hi, previo=previo) -> bool:
+            return s[0] >= previo and \
+                (lo is None or s[0] >= lo - OIDO_TOL_S) and (hi is None or s[1] <= hi + OIDO_TOL_S)
 
         cand = [(s, _distancia(inicio[j], s)) for s in silencios if entre(s)]
         cand = [(s, x) for s, x in cand if x <= FRONTERA_S]
@@ -150,6 +174,7 @@ def cortar(canciones: list[dict], anclas: list[Ancla], silencios: list[tuple[flo
             (a, b), x = min(cand, key=lambda c: c[1])
             margen = min((b - a) / 2, MARGEN_S)
             corte[i] = (a + margen, b - margen, "alta" if x <= ALTA_S else "media")
+            previo = b - margen
 
     # Bordes de la toma.
     previos = [(a, b) for a, b in silencios if dentro and abs(b - inicio[dentro[0]]) <= FRONTERA_S]
@@ -193,7 +218,7 @@ def cortar(canciones: list[dict], anclas: list[Ancla], silencios: list[tuple[flo
         largo = g.fin - g.inicio
         if not limpio:
             g.motivo, g.guardar = "fuera", False
-        elif largo < ref - _tolerancia(ref):
+        elif largo < ref - _tolerancia(ref) and not _entera(g.indices, inicio, dur, oidos):
             g.motivo, g.guardar = "a_medias", False
         elif largo > ref + _tolerancia(ref):
             g.motivo, g.guardar = "larga", True

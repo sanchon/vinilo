@@ -191,3 +191,50 @@ def test_trozo_que_empieza_antes_de_la_cancion():
     grupos = cortar(pistas(["A1", "A2", "A3", "B1", "B2", "B3"]), anclas, sil, dur, oidos)
     assert [g.indices for g in grupos] == [[i] for i in range(6)]
     assert grupos[3].confianza == "alta"
+
+
+def test_cara_sin_anclas_tras_la_vuelta_se_coloca_desde_su_cara():
+    # The Immaculate Collection, 2026-12-08: Shazam no reconoció B1–B3. Desde
+    # A4 (sumando duraciones) caían 60 s antes, en la vuelta; se colocan desde
+    # B4, restando. Antes salían dos grupos de duración negativa y B1–B3
+    # juntas como «B3».
+    inicios, sil, dur = toma([3, 3, 3, 60, 2, 4, 3])
+    anclas = [(i, inicios[i]) for i in (0, 1, 2, 3, 7)]
+    oidos = [(i, inicios[i] + 100) for i in (0, 1, 2, 3, 7)]
+    grupos = cortar(pistas(["A1", "A2", "A3", "A4", "B1", "B2", "B3", "B4"]), anclas, sil, dur,
+                    oidos)
+    assert [(g.indices, g.motivo, g.guardar) for g in grupos] == [([i], "ok", True) for i in range(8)]
+    a, b = sil[4]
+    assert abs(grupos[3].fin - (a + 2)) < 0.01 and abs(grupos[4].inicio - (b - 2)) < 0.01
+    # Cada corte de la cara B, en el silencio que hay justo antes de su pista.
+    assert all(inicios[k] - h < grupos[k].inicio < inicios[k] for k, h in ((5, 2), (6, 4), (7, 3)))
+
+
+def test_un_silencio_ya_usado_no_vale_para_el_corte_siguiente():
+    # A2 y A3 sin ancla y con la duración de A1 mal en MusicBrainz: sus
+    # inicios previstos caen lejos de todo silencio, y el más largo entre lo
+    # oído es el de A1/A2. Ya se cortó allí: A2/A3 tiene que ir después.
+    inicios, sil, dur = toma([10, 3, 3])
+    canciones = pistas(["A1", "A2", "A3", "A4"])
+    canciones[0]["duracion"] = 170.0
+    grupos = cortar(canciones, [(0, inicios[0]), (3, inicios[3])], sil, dur,
+                    [(0, inicios[0] + 50), (3, inicios[3] + 50)])
+    assert [g.indices for g in grupos] == [[0], [1], [2], [3]]
+    assert all(g.fin > g.inicio for g in grupos)
+    assert abs(grupos[2].inicio - (inicios[2] - 1.5)) < 0.01
+
+
+def test_oida_del_principio_al_final_aunque_salga_corta():
+    # Rescue Me, 2026-12-08: entra y se apaga por debajo del umbral y salen
+    # 11 s menos que en MusicBrainz, pero Shazam la oyó a los 7 s y a 15 s
+    # del final: sonó entera.
+    inicios, sil, dur = toma([3, 3], ultima=D - 15)
+    oidos = [(0, inicios[0] + 50), (1, inicios[1] + 50), (2, inicios[2] + 5),
+             (2, inicios[2] + D - 30)]
+    grupos = cortar(pistas(["A1", "A2", "A3"]), [(i, inicios[i]) for i in range(3)], sil, dur,
+                    oidos)
+    assert (grupos[2].motivo, grupos[2].guardar) == ("ok", True)
+    # Sin el trozo del final no hay prueba: a medias.
+    grupos = cortar(pistas(["A1", "A2", "A3"]), [(i, inicios[i]) for i in range(3)], sil, dur,
+                    oidos[:3])
+    assert (grupos[2].motivo, grupos[2].guardar) == ("a_medias", False)
