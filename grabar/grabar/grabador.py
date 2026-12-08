@@ -60,6 +60,7 @@ MARGEN_REGISTRO_S = 5           # una línea de justo antes de la toma aún cuen
 TOMAS_DIAS = 7
 ESPERA_REVISION_S = 900         # plazo del revisor desde el cierre de la toma
 REINTENTO_MB_S = 300            # encargo retomado sin MusicBrainz: se reintenta
+INTENTOS_GUARDAR = 3            # una toma que no se deja guardar no atasca la cola
 NIVEL_VENTANA_S = 0.1
 NIVEL_RADIO_S = 1.0
 USER_AGENT = "vinilo-grabar/1.0 ( homelab )"
@@ -223,11 +224,13 @@ class Grabador:
             shutil.rmtree(trabajo)
         trabajo.mkdir(parents=True)
         self.tomas.mkdir(parents=True, exist_ok=True)
-        self._limpiar_tomas()
         anterior = _leer_json(self.datos / "estado" / "estado.json").get("revision") or {}
         if isinstance(anterior.get("fallidas_seguidas"), int):
             self.fallidas_seguidas = anterior["fallidas_seguidas"]
+        # Antes de limpiar: un encargo pendiente de más de 7 días se guarda
+        # (la limpieza respeta las pendientes), no se borra sin decir nada.
         self._retomar_encargos()
+        self._limpiar_tomas()
         self._publicar()
 
     def paso(self) -> None:
@@ -491,6 +494,44 @@ class Grabador:
         error = carpeta / "error.txt"
         if decision is None and not error.exists() and ahora < p["plazo"]:
             return False          # un decision.json a medio escribir cuenta como «aún no»
+        try:
+            return self._guardar_lista(p, decision, error, ahora)
+        except Exception as e:  # noqa: BLE001 - una toma rota no puede parar la cola ni el bucle
+            if not self.pendientes or self.pendientes[0] is not p:
+                raise         # ya estaba guardada y quitada de la cola: falló después (_publicar)
+            intentos = self._intento_fallido(carpeta)
+            if intentos >= INTENTOS_GUARDAR:
+                self.d.log(f"no consigo guardar la toma {toma['nombre']} tras {intentos} intentos: "
+                           f"{e!r}; la dejo en .tomas para rehacerla a mano")
+                self.fallidas_seguidas += 1
+                self.ultima_toma = {
+                    "album": "", "guardadas": 0, "descartadas": 0, "sin_corte": 0,
+                    "resultado": "error", "cuando": self.d.ahora().isoformat(timespec="seconds"),
+                    "revisada": False, "motivo_sin_revisar": f"no se pudo guardar: {e}"}
+                self._hecha(carpeta)
+            else:
+                self.d.log(f"no consigo guardar la toma {toma['nombre']} (intento {intentos} de "
+                           f"{INTENTOS_GUARDAR}): {e!r}")
+            if isinstance(e, (OSError, subprocess.CalledProcessError)):
+                raise         # disco lleno, ffmpeg…: el bucle para el latido y Monit avisa
+            return True
+
+    def _intento_fallido(self, carpeta: Path) -> int:
+        """Suma un intento fallido de guardar en `carpeta/intentos` (sobrevive
+        a un reinicio) y devuelve cuántos van."""
+        ruta = carpeta / "intentos"
+        try:
+            n = int(ruta.read_text().strip() or 0)
+        except (OSError, ValueError):
+            n = 0
+        try:
+            ruta.write_text(f"{n + 1}\n")
+        except OSError:
+            pass
+        return n + 1
+
+    def _guardar_lista(self, p: dict, decision: dict | None, error: Path, ahora: float) -> bool:
+        carpeta, toma, meta = p["carpeta"], p["toma"], p["meta"]
         if not toma["flac"].exists():
             self.d.log(f"encargo {toma['nombre']} sin toma (borrada): lo descarto")
             return self._hecha(carpeta)
@@ -526,6 +567,9 @@ class Grabador:
             motivo = f"el revisor falló: {linea[:200]}" if linea else "el revisor falló"
         else:
             motivo = f"el revisor no respondió en {ESPERA_REVISION_S // 60} min"
+        # Si el proceso muere entre _cerrada y _hecha (sin `guardado`), al
+        # arrancar se retoma: las canciones salen «ya grabada», pero la toma
+        # cuenta otra vez en fallidas_seguidas. Se acepta: es una ventana corta.
         if revisados is not None:
             self._cerrada(toma, revisados, None, "pi")
         else:
@@ -533,7 +577,10 @@ class Grabador:
         return self._hecha(carpeta)
 
     def _hecha(self, carpeta: Path) -> bool:
-        (carpeta / "guardado").touch()
+        try:
+            (carpeta / "guardado").touch()
+        except OSError as e:
+            self.d.log(f"no puedo marcar el encargo {carpeta.name} como guardado: {e!r}")
         self.pendientes.pop(0)
         self._publicar()
         return True

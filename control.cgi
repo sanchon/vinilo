@@ -256,6 +256,7 @@ if [ -s "$GRABAR" ]; then
             "<p class=\"grabacion\">Última escucha: "
             + (.ultima_toma as $u |
                if $u.resultado == "desconocido" then "disco no reconocido, guardado entero"
+               elif $u.resultado == "error" then "no se pudo guardar (ver el log del grabador)"
                elif $u.resultado == "nada" then "nada guardado de \($u.album|@html) (ya estaba grabado o a medias)"
                else "\($u.guardadas) \(if $u.guardadas == 1 then "canción guardada" else "canciones guardadas" end) de \($u.album|@html)" end)
             + " (\($hora|@html)"

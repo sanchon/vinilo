@@ -64,6 +64,8 @@ preparar; ultimo "$RGID" guardada 5 true
 tiene "revisado por pi" "$(cgi "")" "Última escucha: 5 canciones guardadas de …But Seriously &lt;b&gt; (21:05, revisado)"
 preparar; ultimo "$RGID" guardada 5 false
 tiene "sin revisar" "$(cgi "")" "Última escucha: 5 canciones guardadas de …But Seriously &lt;b&gt; (21:05, sin revisar)"
+preparar; ultimo "$RGID" error 0 false
+tiene "no se pudo guardar" "$(cgi "")" "Última escucha: no se pudo guardar (ver el log del grabador) (21:05, sin revisar)"
 preparar; ultimo "$RGID" desconocido 0 false
 tiene "desconocido no se revisa" "$(cgi "")" "Última escucha: disco no reconocido, guardado entero (21:05)</p>"
 preparar; ultimo "$RGID"

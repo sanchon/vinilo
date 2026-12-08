@@ -841,3 +841,96 @@ def test_fallidas_seguidas_sobreviven_al_reinicio(tmp_path):
     assert _estado(m)["revision"]["fallidas_seguidas"] == 2
     m.correr()
     assert _estado(m)["revision"]["fallidas_seguidas"] == 3
+
+
+def _pasos_como_main(m, hasta, n=200000):
+    """Como el bucle de main(): un OSError no para el servicio. Devuelve cuántos hubo."""
+    errores = 0
+    for _ in range(n):
+        try:
+            m.grabador.paso()
+        except OSError:
+            errores += 1
+            m.grabador.toma = None
+            m.grabador._desconectar(bloquear=False)
+        if hasta():
+            return errores
+    raise AssertionError("el bucle no termina")
+
+
+def test_toma_que_no_se_guarda_no_atasca_la_cola(tmp_path):
+    tramos = cara(CARA_A, hueco=0) + [(50, "s", None), (5, "r", None)] + \
+        cara(CARA_B, hueco=0) + [(50, "s", None)]
+    m = Mundo(tmp_path, tramos)
+    m.revisor = None
+    m.correr()
+    primera, enc1 = _encargo(m, 0)
+    segunda, _ = _encargo(m, 1)
+    extraer = m.grabador.d.extraer
+
+    def extraer_roto(toma, inicio, fin, destino):
+        if toma.stem == enc1["toma"]:
+            raise OSError("disco lleno (simulado)")
+        extraer(toma, inicio, fin, destino)
+    m.grabador.d.extraer = extraer_roto
+    _error_al_instante(primera)
+    _error_al_instante(segunda)
+    errores = _pasos_como_main(m, lambda: (segunda / "guardado").exists())
+    assert errores == 3 and (primera / "intentos").read_text().strip() == "3"
+    assert len(m.log(f"no consigo guardar la toma {enc1['toma']} (intento")) == 2
+    assert m.log(f"no consigo guardar la toma {enc1['toma']} tras 3 intentos: OSError(")
+    assert m.log("la dejo en .tomas para rehacerla a mano")
+    assert (primera / "guardado").exists() and (m.raiz / ".tomas" / f"{enc1['toma']}.flac").exists()
+    assert m.ficheros() == ["06 Cara B.flac"]
+    assert _estado(m)["revision"] == {"pendientes": 0, "fallidas_seguidas": 2}
+
+
+def test_intentos_sobreviven_al_reinicio(tmp_path):
+    tramos = cara(CARA_A, hueco=0) + [(50, "s", None)]
+    m = Mundo(tmp_path, tramos)
+    m.revisor = None
+    m.correr()
+    carpeta, enc = _encargo(m)
+    (carpeta / "intentos").write_text("2\n")          # dos intentos de un proceso anterior
+    _error_al_instante(carpeta)
+    m2 = Mundo(tmp_path, tramos)
+    m2.guion.pos = len(m2.guion.datos)
+
+    def extraer_roto(*a):
+        raise OSError("ffmpeg (simulado)")
+    m2.grabador.d.extraer = extraer_roto
+    assert _pasos_como_main(m2, lambda: (carpeta / "guardado").exists()) == 1
+    assert m2.log("tras 3 intentos")
+
+
+def test_un_error_raro_al_guardar_no_mata_el_bucle(tmp_path):
+    m = Mundo(tmp_path, cara(CARA_A, hueco=0) + [(50, "s", None)])
+
+    def extraer_raro(*a):
+        raise TypeError("dato raro (simulado)")
+    m.grabador.d.extraer = extraer_raro
+    m.correr()                                        # paso() nunca lanza
+    carpeta, enc = _encargo(m)
+    assert (carpeta / "guardado").exists() and m.log("tras 3 intentos: TypeError(")
+    e = _estado(m)
+    assert e["revision"] == {"pendientes": 0, "fallidas_seguidas": 1}
+    assert e["ultima_toma"]["resultado"] == "error" and e["ultima_toma"]["revisada"] is False
+    assert "dato raro" in e["ultima_toma"]["motivo_sin_revisar"]
+
+
+def test_encargo_viejo_sin_guardar_se_retoma_y_no_se_borra_en_silencio(tmp_path):
+    tramos = cara(CARA_A, hueco=0) + [(50, "s", None)]
+    m = Mundo(tmp_path, tramos)
+    m.revisor = None
+    m.correr()
+    carpeta, enc = _encargo(m)
+    _error_al_instante(carpeta)
+    viejo = (T0 - timedelta(days=8)).timestamp()
+    for f in [carpeta, *(m.raiz / ".tomas").iterdir()]:
+        os.utime(f, (viejo, viejo))
+    m2 = Mundo(tmp_path, tramos)
+    assert m2.log(f"encargo {enc['toma']} pendiente: lo retomo")
+    assert carpeta.exists() and (m.raiz / ".tomas" / f"{enc['toma']}.flac").exists()
+    m2.guion.pos = len(m2.guion.datos)
+    m2.correr()
+    assert m2.ficheros() == ["01 Cara A.flac"] and m2.log("sin revisar: el revisor falló")
