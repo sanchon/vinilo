@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import tempfile
 import time
 import urllib.request
 from pathlib import Path
@@ -51,6 +52,24 @@ def _segundos(duracion: str) -> float | None:
         return None
 
 
+def _guardar(fichero: Path, datos) -> None:
+    """Escribe la caché de golpe (temporal en la misma carpeta y `os.replace`):
+    el grabador u otra herramienta que la lea a la vez nunca ve un JSON a medias."""
+    fichero.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=fichero.parent, prefix=f".{fichero.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(datos, f, ensure_ascii=False)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, fichero)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def coleccion(token: str, cache: Path, abrir=urllib.request.urlopen, ahora=time.time,
               dormir=time.sleep) -> list[dict]:
     """Los discos de la colección: ``{"id", "artista", "titulo", "ano"}``."""
@@ -73,8 +92,7 @@ def coleccion(token: str, cache: Path, abrir=urllib.request.urlopen, ahora=time.
             discos.append({"id": r["id"], "artista": _artistas(b.get("artists")),
                            "titulo": b.get("title", ""), "ano": b.get("year") or None})
         pagina += 1
-    Path(cache).mkdir(parents=True, exist_ok=True)
-    fichero.write_text(json.dumps({"epoch": ahora(), "discos": discos}, ensure_ascii=False))
+    _guardar(fichero, {"epoch": ahora(), "discos": discos})
     return discos
 
 
@@ -92,6 +110,5 @@ def edicion(release_id: int, token: str, cache: Path, abrir=urllib.request.urlop
           "pistas": [{"posicion": p["position"], "titulo": p.get("title", ""),
                       "duracion": _segundos(p.get("duration"))}
                      for p in datos.get("tracklist") or [] if p.get("position")]}
-    Path(cache).mkdir(parents=True, exist_ok=True)
-    fichero.write_text(json.dumps(ed, ensure_ascii=False))
+    _guardar(fichero, ed)
     return ed

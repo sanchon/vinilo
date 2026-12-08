@@ -2,6 +2,7 @@
 
 import io
 import json
+from pathlib import Path
 
 from grabar import discogs
 
@@ -96,3 +97,24 @@ def test_artista_sin_sufijo_de_homonimo(tmp_path):
     assert ed["artista"] == "Prince, Sade"
     assert discogs._artistas([{"name": "Nirvana (2)"}]) == "Nirvana"
     assert discogs._artistas([{"name": "Blink-182"}]) == "Blink-182"
+
+
+def test_la_cache_se_escribe_de_golpe(tmp_path, monkeypatch):
+    # Temporal en la misma carpeta y os.replace: el grabador (u otra
+    # herramienta) que lee la caché a la vez nunca ve un JSON a medias.
+    reemplazos = []
+    real = discogs.os.replace
+
+    def replace(src, dst):
+        reemplazos.append((str(src), str(dst)))
+        return real(src, dst)
+    monkeypatch.setattr(discogs.os, "replace", replace)
+    discogs.coleccion(TOKEN, tmp_path, abrir=Red([_pagina([1], 1, 1)]), ahora=lambda: 1.0,
+                      dormir=_sin_espera)
+    discogs.edicion(77, TOKEN, tmp_path, abrir=Red([{"id": 77, "title": "X", "tracklist": []}]),
+                    dormir=_sin_espera)
+    destinos = {dst for _, dst in reemplazos}
+    assert destinos == {str(tmp_path / "discogs-coleccion.json"), str(tmp_path / "discogs-77.json")}
+    assert all(src != dst and Path(src).parent == tmp_path for src, dst in reemplazos)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["discogs-77.json", "discogs-coleccion.json"]
+    assert json.loads((tmp_path / "discogs-77.json").read_text())["id"] == 77
