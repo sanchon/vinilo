@@ -161,3 +161,15 @@ def test_sustituir_borra_tambien_la_letra_vieja(tmp_path):
     bib.guardar_grupo(flac(tmp_path / ".trabajo" / "2.flac"), d, DISCO, A[:2],
                       "Hang In Long Enough / That’s Just the Way It Is", "sin_corte", "t2", None)
     assert not sola.exists() and not sola.with_suffix(".lrc").exists()
+
+
+def test_guardar_grupo_anota_nota_y_revision(tmp_path):
+    d = bib.carpeta(tmp_path, DISCO, datetime(2026, 12, 8))
+    bib.guardar_grupo(flac(tmp_path / ".trabajo" / "1.flac"), d, DISCO, A[:2], "x / y", "alta",
+                      "t1", None, nota="Discogs: 3:57", revision="pi")
+    bib.guardar_grupo(flac(tmp_path / ".trabajo" / "2.flac"), d, DISCO, A[2:], "z", "media",
+                      "t1", None)
+    pistas = json.loads((d / ".vinilo-grabar.json").read_text())["pistas"]
+    assert {pistas[p]["nota"] for p in ("A1", "A2")} == {"Discogs: 3:57"}
+    assert {pistas[p]["revision"] for p in ("A1", "A2")} == {"pi"}
+    assert (pistas["A3"]["nota"], pistas["A3"]["revision"]) == ("", "algoritmo")

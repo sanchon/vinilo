@@ -92,7 +92,7 @@ def lista_canciones(canciones: list[dict]) -> str:
 # ── Por canciones y grupos (diseño 2026-11-29) ───────────────────────────────
 #
 # Estado del álbum: {"rgid", "release_id", "pistas": {posición: {"fichero",
-# "grabada", "duracion", "confianza", "toma"}}}. Las pistas de un grupo
+# "grabada", "duracion", "confianza", "toma", "nota", "revision"}}}. Las pistas de un grupo
 # (encadenadas, sin silencio entre ellas) comparten fichero.
 
 def titulo_grupo(canciones: list[dict], letras_completas: list[str]) -> str:
@@ -152,8 +152,10 @@ def _portada(f: FLAC, dir_album: Path, portada: bytes | None) -> None:
 
 
 def guardar_grupo(tmp_flac: Path, dir_album: Path, disco: Disco, canciones: list[dict],
-                  titulo: str, confianza: str, toma: str, portada: bytes | None) -> Path:
-    """Etiqueta el trozo *tmp_flac* de un grupo de pistas y lo deja en el álbum."""
+                  titulo: str, confianza: str, toma: str, portada: bytes | None,
+                  nota: str = "", revision: str = "algoritmo") -> Path:
+    """Etiqueta el trozo *tmp_flac* de un grupo de pistas y lo deja en el álbum.
+    `nota` (del revisor) y `revision` («pi» o «algoritmo») van a cada pista."""
     dir_album.mkdir(parents=True, exist_ok=True)
     primera = canciones[0]
     artistas = {c.get("artista") for c in canciones if c.get("artista")}
@@ -187,7 +189,7 @@ def guardar_grupo(tmp_flac: Path, dir_album: Path, disco: Disco, canciones: list
     for c in canciones:
         e["pistas"][c["posicion"]] = {"fichero": destino.name, "grabada": ahora,
                                       "duracion": c.get("duracion"), "confianza": confianza,
-                                      "toma": toma}
+                                      "toma": toma, "nota": nota, "revision": revision}
     e["rgid"], e["release_id"] = disco.rgid, disco.release_id
     en_uso = {p["fichero"] for p in e["pistas"].values()}
     for viejo in viejos - en_uso:
