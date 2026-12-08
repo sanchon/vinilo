@@ -397,14 +397,17 @@ class Grabador:
         toma["flac"].with_suffix(".json").write_text(json.dumps(meta, ensure_ascii=False))
         toma = {k: toma[k] for k in ("nombre", "flac", "inicio")}
         segmentos = self._proponer(toma, inicio, duracion, silencios)
-        if not segmentos:
-            # Disco no reconocido: entera a «Vinilo desconocido», sin revisor.
+        lineas = self._lineas(inicio, inicio + duracion)
+        if not segmentos and not lineas:
+            # Nada reconocido: entera a «Vinilo desconocido», sin revisor.
             if motivo == "silencio":
                 self._vuelta("Vinilo", "El disco se ha parado")
             self._cerrada(toma, [], None)
         else:
+            # Con canciones oídas hay encargo aunque la propuesta quede vacía
+            # (disco sin edición en vinilo en MusicBrainz): el revisor puede
+            # saber qué disco es (la colección de Discogs).
             carpeta = self.revision / toma["nombre"]
-            lineas = self._lineas(inicio, inicio + duracion)
             revision.escribir(carpeta, "encargo.json", revision.encargo(
                 toma, meta, lineas, segmentos, self._albumes(segmentos), self.raiz_host))
             self.pendientes.append({"toma": toma, "meta": meta, "carpeta": carpeta,
@@ -422,9 +425,9 @@ class Grabador:
         cuenta = {"guardadas": 0, "descartadas": 0, "sin_corte": 0}
         album = self._guardar(toma, segmentos, cuenta, revision_)
         resultado = "desconocido" if album is None else ("guardada" if cuenta["guardadas"] else "nada")
-        revisada = album is not None and revision_ == "pi"
+        revisada = revision_ == "pi"
         nota = ""
-        if album is not None:
+        if album is not None or revisada or sin_revisar:
             nota = " (revisado por pi)" if revisada else f" (sin revisar: {sin_revisar})"
             self.fallidas_seguidas = 0 if revisada else self.fallidas_seguidas + 1
         self.d.log(f"toma cerrada: {cuenta['guardadas']} guardadas, {cuenta['descartadas']} "
@@ -433,7 +436,7 @@ class Grabador:
         self.ultima_toma = {"album": album or bib.DESCONOCIDO, **cuenta, "resultado": resultado,
                             "cuando": self.d.ahora().isoformat(timespec="seconds"),
                             "revisada": revisada,
-                            "motivo_sin_revisar": "" if revisada or album is None else sin_revisar}
+                            "motivo_sin_revisar": "" if revisada or not sin_revisar else sin_revisar}
 
     # ── Revisión ─────────────────────────────────────────────────────────
 

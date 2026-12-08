@@ -321,8 +321,24 @@ def test_posicion_repetida_entre_discos_no_es_error_pero_dos_discos_ok():
 
 
 def test_sin_discos():
-    segs, m = validar({"resumen": "x", "discos": []})
-    assert segs is None and m
+    for dec in ({"resumen": "x"}, {"resumen": "x", "discos": "A"}, {"discos": None}):
+        segs, m = validar(dec)
+        assert segs is None and m
+
+
+def test_discos_vacios_es_un_no_reconocido_valido():
+    segs, m = validar({"resumen": "no sé qué disco es", "discos": []})
+    assert segs == [] and m == "ok"
+
+
+def test_validar_y_encargo_con_propuesta_vacia():
+    segs, m = rv.validar(sin_mb(), [], EDS, SILENCIOS, DURACION, nivel, {}, {7}, set(),
+                         discogs_edicion=lambda i: _discogs())
+    assert m == "ok" and len(segs) == 1
+    enc = rv.encargo({"nombre": "1", "flac": Path("/vinilos/.tomas/1.flac")},
+                     {"inicio": "2026-12-08T10:00:00+01:00", "duracion": 5.0, "silencios": [],
+                      "motivo": "silencio"}, [], [], {}, "/srv/vinilos")
+    assert enc["propuesta"] == [] and enc["albumes"] == {}
 
 
 def test_linea_de_un_segmento_previo():

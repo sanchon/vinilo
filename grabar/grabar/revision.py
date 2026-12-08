@@ -132,8 +132,10 @@ def validar(decision: dict, segmentos: list[dict], eds: dict, silencios: list, d
 def _validar(decision, segmentos, eds, silencios, duracion, nivel_min, albumes, coleccion, oidos,
              discogs_edicion=None, album_discogs=None):
     discos = decision.get("discos") if isinstance(decision, dict) else None
-    if not isinstance(discos, list) or not discos:
-        return None, "la decisión no trae ningún disco"
+    if not isinstance(discos, list):
+        return None, "la decisión no trae la lista de discos"
+    if not discos:
+        return [], "ok"     # «no reconozco ningún disco»: decisión válida, la toma va a «Vinilo desconocido»
     resultado: list[dict] = []
     ediciones: dict[str, str] = {}
     for n, d in enumerate(discos, 1):

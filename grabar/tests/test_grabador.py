@@ -765,12 +765,13 @@ def test_encargo_sin_toma_se_descarta(tmp_path):
 
 def test_disco_desconocido_no_encarga(tmp_path):
     m = Mundo(tmp_path, cara(CARA_A[:2]) + [(50, "s", None)])
-    m.guion.sin_registro = True
+    m.guion.sin_registro = True          # ninguna línea reconocida
     m.revisor = None
     m.correr()
     assert _encargos(m) == []
     assert len(list((m.raiz / "Vinilo desconocido").glob("*/*.flac"))) == 1
     assert m.log("toma cerrada") and not m.log("sin revisar") and not m.log("revisado")
+    assert m.vueltas and m.vueltas[0][2] == "El disco se ha parado"
     assert _estado(m)["revision"] == {"pendientes": 0, "fallidas_seguidas": 0}
 
 
@@ -1056,3 +1057,76 @@ def test_discogs_album_ya_guardado_con_otra_edicion(tmp_path):
     assert m.log("el álbum ya está guardado con otra edición de Discogs")
     assert m.ficheros(_album_discogs(m)) == []
     assert {p["revision"] for p in _pistas(_album_largo(m)).values()} == {"algoritmo"}
+
+
+# ── Toma con canciones oídas de un disco sin edición en vinilo en MusicBrainz ─
+
+SIN_VINILO = "00000000-aaaa-bbbb-cccc-dddddddddddd"
+EDICIONES[SIN_VINILO] = [{"id": "cd-1", "title": "Disco D", "media": [
+    {"format": "CD", "position": 1, "tracks": [{"number": "1", "title": "Polo", "length": 40000}]}]}]
+
+
+def _tramos_sin_vinilo():
+    return [(5, "s", None)] + cara([cancion(t, rgid=SIN_VINILO, album="Disco D")
+                                    for t in ("Polo", "Mar", "Sol", "Luna")], s=40) + [(50, "s", None)]
+
+
+def _decision_sin_mb(enc, ident=DISCOGS):
+    """Cuatro grupos, cortados en el medio de los silencios de la toma."""
+    sil = [s for s in enc["silencios"] if s[1] - s[0] >= 2 and 2 < s[0] < enc["duracion"] - 2]
+    cortes = [0.0] + [(a + b) / 2 for a, b in sil[:3]] + [enc["duracion"]]
+    return {"resumen": "Discogs 555", "discos": [{
+        "rgid": None, "release_id": None, "discogs_release": ident, "inicio": 0.0,
+        "fin": enc["duracion"], "grupos": [
+            {"posiciones": [f"A{k + 1}"], "inicio": cortes[k], "fin": cortes[k + 1],
+             "confianza": "alta"} for k in range(4)]}]}
+
+
+def _sin_vinilo(tmp_path, preparar=_cache_discogs):
+    m = Mundo(tmp_path, _tramos_sin_vinilo())
+    m.revisor = None
+    preparar(m)
+    m.correr()
+    carpeta, enc = _encargo(m)
+    return m, carpeta, enc
+
+
+def test_disco_sin_vinilo_en_mb_genera_encargo_vacio(tmp_path):
+    m, carpeta, enc = _sin_vinilo(tmp_path)
+    assert enc["propuesta"] == [] and len(enc["reconocidas"]) == 4
+    assert not (m.raiz / "Vinilo desconocido").exists()     # espera al revisor
+    assert not m.vueltas                                      # no «se ha parado»: hay canciones
+
+
+def test_disco_sin_vinilo_en_mb_con_decision_de_discogs(tmp_path):
+    m, carpeta, enc = _sin_vinilo(tmp_path)
+    _escribir_decision(carpeta, _decision_sin_mb(enc))
+    m.correr()
+    assert m.ficheros(_album_discogs(m)) == ["01 Polo.flac", "02 Mar.flac", "03 Sol.flac",
+                                             "04 Luna.flac"]
+    assert not (m.raiz / "Vinilo desconocido").exists()
+    assert m.log("(revisado por pi)")
+    e = _estado(m)
+    assert e["ultima_toma"]["revisada"] is True and e["revision"]["fallidas_seguidas"] == 0
+
+
+def test_disco_sin_vinilo_en_mb_error_del_revisor_va_a_desconocido(tmp_path):
+    m, carpeta, enc = _sin_vinilo(tmp_path)
+    _error_al_instante(carpeta)
+    m.correr()
+    assert len(list((m.raiz / "Vinilo desconocido").glob("*/*.flac"))) == 1
+    assert m.log("sin revisar: el revisor falló")
+    e = _estado(m)
+    assert e["revision"] == {"pendientes": 0, "fallidas_seguidas": 1}
+    assert e["ultima_toma"]["revisada"] is False and e["ultima_toma"]["resultado"] == "desconocido"
+
+
+def test_decision_sin_discos_es_un_desconocido_revisado(tmp_path):
+    m, carpeta, enc = _sin_vinilo(tmp_path)
+    _escribir_decision(carpeta, {"resumen": "no reconozco este disco", "discos": []})
+    m.correr()
+    assert len(list((m.raiz / "Vinilo desconocido").glob("*/*.flac"))) == 1
+    assert m.log("pi: no reconozco este disco") and m.log("(revisado por pi)")
+    e = _estado(m)
+    assert e["revision"] == {"pendientes": 0, "fallidas_seguidas": 0}
+    assert e["ultima_toma"]["revisada"] is True and e["ultima_toma"]["resultado"] == "desconocido"
