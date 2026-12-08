@@ -1,6 +1,6 @@
 # vinilo-revisor — pi revisa cada toma antes de guardarla
 
-Cuando `vinilo-grabar` cierra una toma con canciones reconocidas, no guarda enseguida: deja un **encargo** en `/srv/vinilos/.revision/<toma>/encargo.json` con su propuesta (disco, edición, grupos y cortes). Este servicio lo ve, lanza **pi** (modelo `deepseek/deepseek-v4-pro`: proveedor `deepseek` de pi, la API de DeepSeek) con unas herramientas de solo lectura, y escribe la decisión. El grabador la valida (`vinilo/grabar/grabar/revision.py`) y guarda; si no llega en 15 min o no es válida, guarda su propia propuesta. Diseño: [`docs/superpowers/specs/2026-12-08-vinilo-revisor-design.md`](../../docs/superpowers/specs/2026-12-08-vinilo-revisor-design.md). Grabador: [`../grabar/README.md`](../grabar/README.md).
+Cuando `vinilo-grabar` cierra una toma con canciones reconocidas, no guarda enseguida: deja un **encargo** en `/srv/vinilos/.revision/<toma>/encargo.json` con su propuesta (disco, edición, grupos y cortes). Este servicio lo ve, lanza **pi** (modelo `deepseek/deepseek-v4-pro:max`: proveedor `deepseek` de pi, la API de DeepSeek, con razonamiento `max`) con unas herramientas de solo lectura, y escribe la decisión. El grabador la valida (`vinilo/grabar/grabar/revision.py`) y guarda; si no llega en 15 min o no es válida, guarda su propia propuesta. Diseño: [`docs/superpowers/specs/2026-12-08-vinilo-revisor-design.md`](../../docs/superpowers/specs/2026-12-08-vinilo-revisor-design.md). Grabador: [`../grabar/README.md`](../grabar/README.md).
 
 ## Piezas
 
@@ -14,22 +14,24 @@ Cuando `vinilo-grabar` cierra una toma con canciones reconocidas, no guarda ense
 ## Cómo revisa
 
 - **Pendiente** = carpeta con `encargo.json` y sin `decision.json`, `error.txt` ni `guardado`. Se atienden por orden de toma (su nombre es la hora en ms). Mientras dura, la carpeta lleva `en-curso` (pid y hora).
-- Lanza `pi -p --mode json --no-session --no-builtin-tools --no-extensions --no-mcp -e extension.ts --model $VINILO_REVISOR_MODELO --append-system-prompt prompt.md <carpeta>`, con `VINILO_REVISOR_ENCARGO=<carpeta>` en el entorno. Sin bash, sin escribir ficheros y sin MCP: solo las herramientas de la extensión, que se niegan a usar otra carpeta que no sea una subcarpeta directa de `/srv/vinilos/.revision` con su `encargo.json`.
+- Lanza `pi -p --mode json --no-session --no-builtin-tools --no-extensions --no-mcp --no-context-files --no-skills --no-prompt-templates --no-approve -e extension.ts --model $VINILO_REVISOR_MODELO --append-system-prompt prompt.md <carpeta>`, con `VINILO_REVISOR_ENCARGO=<carpeta>` en el entorno. Sin bash, sin escribir ficheros y sin MCP: solo las herramientas de la extensión. Sin contexto del homelab: pi buscaría `CLAUDE.md`/`AGENTS.md` subiendo desde el cwd y cargaría el de `~/microserver` («confirmar con Hugo» contra «decide solo»), además de skills, prompt templates y `.pi/` del repo. Las herramientas se niegan a usar otra carpeta que no sea una subcarpeta directa de `/srv/vinilos/.revision` con su `encargo.json`.
 - **Plazo**: el grabador espera 900 s desde que cierra la toma (`inicio` + `duracion` del encargo). pi dura como mucho **840 s** o, si es menos, lo que quede de esa espera menos 30 s; con menos de 60 s no se lanza (`error.txt` «sin tiempo: el grabador ya no espera esta revisión»). Pasa con dos tomas seguidas cuya primera revisión es larga.
 - pi y sus `docker run` van en su propio grupo de procesos: al vencer el plazo se matan juntos, y también si el grabador ya ha guardado la toma (`guardado`). Cada contenedor de herramienta se llama `vinilo-herr-<toma>-<pid>-<n>`: la extensión lo quita (`docker rm -f`) si la llamada se corta, y el revisor quita los que queden de esa toma al matar a pi.
 - Al acabar escribe `revision.md` (lo que pensó y dijo pi, cada llamada a herramienta con su resultado, la duración y el coste en dólares) y después `decision.json`: el **último objeto JSON con la clave `discos`** del texto final de pi (vale con texto alrededor o entre ```` ```json ````). Los dos se escriben de golpe (temporal + `os.replace`), así el grabador nunca lee uno a medias.
+- Si pi llamó a herramientas de la imagen y **todas** dieron `ERROR:`, «herramientas rotas: …» en `error.txt` aunque pi haya devuelto una decisión (habría decidido a ciegas).
 - Sin decisión, `error.txt` con el motivo en una línea: «pi no devolvió una decisión» (con el error del proveedor si lo hubo), «pi salió con código N: …» (últimas líneas de su stderr), «pi no terminó en 14 min» (o «a tiempo», con el plazo recortado) o «no pude lanzar pi: …». El grabador guarda entonces su propuesta y lo anota como «sin revisar».
-- **Latido** cada 30 s en `/opt/dockerapps/vinilo-grabar/revisor-latido` (época en segundos), desde un hilo; deja de latir si el bucle lleva más de 840 + 120 s sin dar una vuelta.
+- **Al arrancar** crea la caché y comprueba las herramientas: que hay `DISCOGS_TOKEN` y que `docker run --rm --network none $VINILO_REVISOR_IMAGEN python -m grabar.herramientas --help` sale con 0 (la `vinilo-grabar-local` de antes del revisor no trae `grabar.herramientas`). Si falla: sin latido (avisa Monit), cada encargo que llega sale con `error.txt` «herramientas rotas: …» (el grabador guarda su propuesta sin esperar los 15 min) y lo vuelve a comprobar cada 5 min: tras reconstruir la imagen se recupera solo.
+- **Latido** cada 30 s en `/opt/dockerapps/vinilo-grabar/revisor-latido` (época en segundos), desde un hilo; deja de latir si el bucle lleva más de 840 + 120 s sin dar una vuelta o si las herramientas están rotas.
 
 ## Secretos
 
-`DISCOGS_TOKEN` lo lee `revisor.py` al arrancar de `~/microserver/.env`, **solo esa línea**, y lo deja en el entorno de pi; la extensión lo pasa a docker con `-e DISCOGS_TOKEN` (sin el valor en la línea de órdenes). Su valor se borra de `revision.md` y `error.txt`, y de `error.txt` también lo que parezca una clave tras «token», «api_key» o «Bearer». pi usa sus credenciales de `~/.pi/agent/`.
+`DISCOGS_TOKEN` lo lee `revisor.py` al arrancar (y en cada comprobación, si faltaba) de `~/microserver/.env`, **solo esa línea**, y lo deja en el entorno de pi; la extensión lo pasa a docker con `-e DISCOGS_TOKEN` (sin el valor en la línea de órdenes). Su valor se borra de `revision.md` y `error.txt`, y de `error.txt` también lo que parezca una clave tras «token», «api_key» o «Bearer». pi usa sus credenciales de `~/.pi/agent/`.
 
 ## Variables
 
 | Variable | Por defecto |
 |---|---|
-| `VINILO_REVISOR_MODELO` | `deepseek/deepseek-v4-pro` (lo fija la unidad) |
+| `VINILO_REVISOR_MODELO` | `deepseek/deepseek-v4-pro:max` (también en la unidad; `:max` fija el razonamiento, que si no saldría de `~/.pi/agent/settings.json`, compartido con la pasarela) |
 | `VINILO_REVISOR_RAIZ` | `/srv/vinilos/.revision` |
 | `VINILO_REVISOR_LATIDO` | `/opt/dockerapps/vinilo-grabar/revisor-latido` |
 | `VINILO_REVISOR_IMAGEN` | `vinilo-grabar-local` (la imagen con `grabar.herramientas`) |
@@ -66,8 +68,9 @@ Intentos (2026-12-08; modelo `deepseek/deepseek-v4-pro`, razonamiento por defect
 | 2 | antigua | + paso 6 «Dónde va el corte dentro del silencio» (la costumbre de `cortes.py`: silencios a ≤ 2 s juntados, a + 2 y b − 2) | **validada, 17/17 a 0,0 s** | 0,18 $ |
 | 3 | actual | el del intento 2 | **validada, 17/17 a 0,0 s** (guarda Borderline e Into the Groove, que el algoritmo descartaba por las duraciones del CD) | 0,12 $ |
 | 4 | antigua | el del intento 2 (repetición) | **validada, 17/17 a 0,0 s** | 0,10 $ |
+| 5 | antigua | el del intento 2; revisor con `deepseek/deepseek-v4-pro:max` y `--no-context-files --no-skills --no-prompt-templates --no-approve` (revisión final) | **validada, 17/17 a 0,0 s** (284 s; Material Girl, Crazy for You e Into the Groove confirmadas con `shazam`) | 0,21 $ |
 
-Configuración que pasa: `deepseek/deepseek-v4-pro`, razonamiento por defecto, `prompt.md` con el paso 6. No hizo falta `:medium` ni otro modelo. pi resolvió en todos los intentos lo difícil (la cara A atribuida a otros discos, B1–B3 sin reconocer, que confirmó con `shazam`, y las duraciones de Discogs frente a las del CD); lo único que hubo que enseñarle fue dónde poner el corte dentro del silencio.
+Configuración que pasa: `deepseek/deepseek-v4-pro` con razonamiento `max` (en los intentos 1–4 venía de `~/.pi/agent/settings.json`; desde el 5, fijado por el revisor con `:max`), sin contexto del homelab, `prompt.md` con el paso 6. No hizo falta `:medium` ni otro modelo. pi resolvió en todos los intentos lo difícil (la cara A atribuida a otros discos, B1–B3 sin reconocer, que confirmó con `shazam`, y las duraciones de Discogs frente a las del CD); lo único que hubo que enseñarle fue dónde poner el corte dentro del silencio.
 
 ## Instalar
 
