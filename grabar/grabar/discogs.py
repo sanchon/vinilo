@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 import urllib.request
 from pathlib import Path
@@ -32,7 +33,7 @@ def _artistas(lista: list[dict]) -> str:
     """«Madonna» o «A, B»: los nombres con su unión; Discogs a veces añade «(2)»."""
     texto = ""
     for i, a in enumerate(lista or []):
-        texto += a.get("name", "")
+        texto += re.sub(r"\s*\(\d+\)$", "", a.get("name", ""))
         if i < len(lista) - 1:
             union = (a.get("join") or ",").strip()
             texto += (" " + union + " ") if union not in (",", "") else ", "

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import fcntl
 import json
 import os
 import subprocess
@@ -27,6 +28,7 @@ from grabar.cortador import BYTES_POR_S, nivel_db
 ENTRE_SHAZAM_S = 10.0
 CLIP_SHAZAM_S = 12
 LIMITADO = "Shazam no disponible en esta revisión (RateLimited)"
+MAX_VENTANAS = 600
 SILENCIO_MIN_S = cortador.SILENCIO_MIN_S
 
 
@@ -100,14 +102,30 @@ def _offset(resultado: dict) -> float | None:
 
 
 def _shazam_real(mp3: bytes) -> dict:
+    import contextlib
+    import gc
+    import io
     from shazamio import Shazam
-    return asyncio.run(Shazam().recognize(mp3))
+    resultado = asyncio.run(Shazam().recognize(mp3))
+    # shazamio deja la sesión de aiohttp sin cerrar y avisa por stderr al recogerla.
+    with contextlib.redirect_stderr(io.StringIO()):
+        gc.collect()
+    return resultado
 
 
 def shazam(flac: Path, segundo: float, estado: Path, reconocer=_shazam_real,
            reloj=time.time, dormir=time.sleep) -> str:
     """Pregunta a Shazam por 12 s a partir de *segundo*. Deja ≥ 10 s entre
     consultas y, tras un ``RateLimited``, no vuelve a preguntar en la revisión."""
+    estado.parent.mkdir(parents=True, exist_ok=True)
+    # Cerrojo exclusivo durante todo el ciclo: dos consultas en paralelo no
+    # pueden saltarse la espera de 10 s.
+    with open(estado.with_suffix(".lock"), "w") as cerrojo:
+        fcntl.flock(cerrojo, fcntl.LOCK_EX)
+        return _shazam_bloqueado(flac, segundo, estado, reconocer, reloj, dormir)
+
+
+def _shazam_bloqueado(flac, segundo, estado, reconocer, reloj, dormir) -> str:
     try:
         previo = json.loads(estado.read_text())
     except (OSError, ValueError):
@@ -166,6 +184,10 @@ def _encargo(carpeta: str) -> tuple[dict, Path]:
 def _ejecutar(a: argparse.Namespace) -> list[str]:
     encargo, flac = _encargo(a.encargo)
     if a.orden == "niveles":
+        n = (a.hasta - a.desde) / a.ventana if a.ventana > 0 else 0
+        if n > MAX_VENTANAS:
+            raise RuntimeError(f"demasiadas ventanas ({int(n)}); "
+                               "acota el tramo o usa una ventana mayor")
         return [f"{t:.1f} s: {db:.1f} dB" if db != float("-inf") else f"{t:.1f} s: -inf dB"
                 for t, db in niveles(flac, a.desde, a.hasta, a.ventana)]
     if a.orden == "silencios":

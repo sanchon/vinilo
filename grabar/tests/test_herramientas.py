@@ -121,3 +121,38 @@ def test_shazam_otro_error_no_limita(flac, tmp_path):
                                 dormir=lambda s: None)
     assert texto.startswith("Shazam falló")
     assert json.loads(estado.read_text())["limitado"] is False
+
+
+def test_niveles_demasiadas_ventanas(tmp_path, capsys):
+    (tmp_path / "encargo.json").write_text(json.dumps({"flac": "/x.flac"}))
+    assert herramientas.main(["niveles", "0", "4600", "--encargo", str(tmp_path)]) == 1
+    sal = capsys.readouterr().out.strip()
+    assert sal == "ERROR: demasiadas ventanas (9200); acota el tramo o usa una ventana mayor"
+
+
+def test_shazam_en_paralelo_serializa_esperas(flac, tmp_path):
+    import threading
+    import time as t
+    estado = tmp_path / "shazam.json"
+    reloj, dormidas, textos = [100.0], [], []
+
+    def lento(mp3):
+        t.sleep(0.3)            # el otro hilo llega mientras este consulta
+        return {"matches": []}
+
+    def dormir(s):
+        dormidas.append(s)
+        reloj[0] += s
+
+    def reloj_lento():
+        t.sleep(0.2)            # ensancha la ventana entre leer y escribir el estado
+        return reloj[0]
+
+    def uno():
+        textos.append(herramientas.shazam(flac, 0, estado, reconocer=lento,
+                                          reloj=reloj_lento, dormir=dormir))
+
+    hilos = [threading.Thread(target=uno) for _ in range(2)]
+    [h.start() for h in hilos]
+    [h.join() for h in hilos]
+    assert len(textos) == 2 and len(dormidas) == 1 and dormidas[0] == pytest.approx(10)

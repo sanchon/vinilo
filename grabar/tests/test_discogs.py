@@ -86,3 +86,13 @@ def test_edicion_convierte_duraciones_y_cachea(tmp_path):
 def test_duracion_con_horas():
     assert discogs._segundos("1:02:03") == 3723.0
     assert discogs._segundos("abc") is None
+
+
+def test_artista_sin_sufijo_de_homonimo(tmp_path):
+    datos = {"id": 1, "title": "T", "year": 2000,
+             "artists": [{"name": "Prince (2)", "join": ","}, {"name": "Sade", "join": ""}],
+             "tracklist": []}
+    ed = discogs.edicion(1, TOKEN, tmp_path, abrir=Red([datos]), dormir=_sin_espera)
+    assert ed["artista"] == "Prince, Sade"
+    assert discogs._artistas([{"name": "Nirvana (2)"}]) == "Nirvana"
+    assert discogs._artistas([{"name": "Blink-182"}]) == "Blink-182"
