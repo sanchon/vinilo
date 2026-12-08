@@ -9,6 +9,13 @@ los silencios (``cortes.py``) y guarda cada una en FLAC en el álbum
 ``/vinilos/<Artista>/<Álbum (año)>/``. Diseño:
 docs/superpowers/specs/2026-11-29-vinilo-grabar-canciones-design.md.
 
+Antes de guardar, la propuesta del algoritmo pasa por el revisor (pi, servicio
+``vinilo-revisor`` del host; diseño 2026-12-08-vinilo-revisor): al cerrar la
+toma se escribe ``/vinilos/.revision/<toma>/encargo.json`` y la toma queda
+pendiente. Con el stream suelto se guarda la más antigua en cuanto hay
+``decision.json`` válido (``revision.validar``), ``error.txt`` o pasan
+``ESPERA_REVISION_S``; si no, la propuesta, «sin revisar» y con el motivo.
+
 Al cerrar una toma se desconecta de Icecast (el capturador cuenta oyentes
 para volver al reposo) y no vuelve hasta que el plato suene de nuevo. Si se
 cae, el directo sigue igual: solo es un oyente.
@@ -19,6 +26,7 @@ Entorno:
   VINILO_GRABAR_RECONOCIDAS  (/estado/vinilo-reconocidas.jsonl)
   VINILO_GRABAR_RAIZ (/vinilos)   VINILO_GRABAR_ESTADO (/estado)
   VINILO_GRABAR_CONTROL (/control)   VINILO_GRABAR_DATOS (/datos)
+  VINILO_GRABAR_RAIZ_HOST (/srv/vinilos)   la raíz vista desde el host (encargos)
 """
 
 from __future__ import annotations
@@ -36,8 +44,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from grabar import aviso, letras
+from grabar import aviso, letras, revision
 from grabar import biblioteca as bib
+from grabar import herramientas
 from grabar.caras import _letra, _pistas_en_vinilo, clave, identificar
 from grabar.cortador import BYTES_POR_S, Cortador
 from grabar.cortes import cortar
@@ -49,6 +58,10 @@ ESPERA_S = 2
 BLOQUE = BYTES_POR_S // 8       # 0,125 s
 MARGEN_REGISTRO_S = 5           # una línea de justo antes de la toma aún cuenta
 TOMAS_DIAS = 7
+ESPERA_REVISION_S = 900         # plazo del revisor desde el cierre de la toma
+REINTENTO_MB_S = 300            # encargo retomado sin MusicBrainz: se reintenta
+NIVEL_VENTANA_S = 0.1
+NIVEL_RADIO_S = 1.0
 USER_AGENT = "vinilo-grabar/1.0 ( homelab )"
 
 
@@ -96,6 +109,13 @@ def extraer(toma: Path, inicio: float, fin: float, destino: Path) -> None:
                     "-to", f"{fin:.3f}", "-c:a", "flac", str(destino)], check=True)
 
 
+def nivel_min(flac: Path, t: float) -> float:
+    """Nivel mínimo (dB) en ventanas de 0,1 s de t−1 a t+1 s de la toma (ffmpeg)."""
+    medidas = herramientas.niveles(flac, max(0.0, t - NIVEL_RADIO_S), t + NIVEL_RADIO_S,
+                                   NIVEL_VENTANA_S)
+    return min((db for _, db in medidas), default=0.0)
+
+
 def _leer_registro(ruta: Path) -> list[dict]:
     lineas = []
     try:
@@ -138,6 +158,7 @@ class Deps:
     letra: Callable[[str, str, str, float | None], tuple[str, str] | None] | None = None
     en_segundo_plano: Callable[[Callable[[], None]], None] = \
         lambda f: threading.Thread(target=f, daemon=True).start()
+    nivel_min: Callable[[Path, float], float] = nivel_min     # validar cortes de pi
 
 
 def _mmss(s: float) -> str:
@@ -169,9 +190,15 @@ def _tramos(lineas: list[dict]) -> list[tuple[str, list[dict]]]:
 
 
 class Grabador:
-    def __init__(self, deps: Deps, raiz: Path, control: Path, datos: Path) -> None:
+    def __init__(self, deps: Deps, raiz: Path, control: Path, datos: Path,
+                 raiz_host: str = "/srv/vinilos") -> None:
         self.d, self.raiz, self.control, self.datos = deps, raiz, control, datos
+        self.raiz_host = raiz_host
         self.tomas = raiz / ".tomas"
+        self.revision = raiz / ".revision"
+        # Tomas cerradas que esperan al revisor, la más antigua primero.
+        self.pendientes: list[dict] = []
+        self.fallidas_seguidas = 0      # tomas con disco guardadas sin revisar, seguidas
         self.cortador = Cortador()
         self.lector = None
         self.bloqueado = False      # tras cerrar: no volver hasta un «Sonando» nuevo
@@ -197,6 +224,10 @@ class Grabador:
         trabajo.mkdir(parents=True)
         self.tomas.mkdir(parents=True, exist_ok=True)
         self._limpiar_tomas()
+        anterior = _leer_json(self.datos / "estado" / "estado.json").get("revision") or {}
+        if isinstance(anterior.get("fallidas_seguidas"), int):
+            self.fallidas_seguidas = anterior["fallidas_seguidas"]
+        self._retomar_encargos()
         self._publicar()
 
     def paso(self) -> None:
@@ -213,7 +244,10 @@ class Grabador:
             if activa and not self.bloqueado:
                 self.lector, self.inactivo = self.d.lector(), 0
                 return
-            self.d.dormir(ESPERA_S)
+            # Solo con el stream suelto: extraer y guardar lleva su tiempo, e
+            # Icecast echa al oyente que deja de leer.
+            if not self._guardar_pendiente():
+                self.d.dormir(ESPERA_S)
             return
 
         bloque = self.lector.leer(BLOQUE)
@@ -358,24 +392,176 @@ class Grabador:
         meta = {"inicio": datetime.fromtimestamp(inicio).astimezone().isoformat(),
                 "duracion": duracion, "silencios": silencios, "motivo": motivo}
         toma["flac"].with_suffix(".json").write_text(json.dumps(meta, ensure_ascii=False))
-        cuenta = {"guardadas": 0, "descartadas": 0, "sin_corte": 0}
-        album = self._procesar(toma, inicio, duracion, silencios, cuenta)
-        resultado = "desconocido" if album is None else ("guardada" if cuenta["guardadas"] else "nada")
-        if album is None and motivo == "silencio":
-            self._vuelta("Vinilo", "El disco se ha parado")
-        self.d.log(f"toma cerrada: {cuenta['guardadas']} guardadas, {cuenta['descartadas']} "
-                   f"descartadas, {cuenta['sin_corte']} sin corte"
-                   + (f" ({album})" if album else " (disco no reconocido)"))
-        self.ultima_toma = {"album": album or bib.DESCONOCIDO, **cuenta, "resultado": resultado,
-                            "cuando": self.d.ahora().isoformat(timespec="seconds")}
+        toma = {k: toma[k] for k in ("nombre", "flac", "inicio")}
+        segmentos = self._proponer(toma, inicio, duracion, silencios)
+        if not segmentos:
+            # Disco no reconocido: entera a «Vinilo desconocido», sin revisor.
+            if motivo == "silencio":
+                self._vuelta("Vinilo", "El disco se ha parado")
+            self._cerrada(toma, [], None)
+        else:
+            carpeta = self.revision / toma["nombre"]
+            lineas = self._lineas(inicio, inicio + duracion)
+            revision.escribir(carpeta, "encargo.json", revision.encargo(
+                toma, meta, lineas, segmentos, self._albumes(segmentos), self.raiz_host))
+            self.pendientes.append({"toma": toma, "meta": meta, "carpeta": carpeta,
+                                    "segmentos": segmentos,
+                                    "plazo": self.d.ahora().timestamp() + ESPERA_REVISION_S})
+            self.d.log(f"toma {toma['nombre']} cerrada: la propuesta, a revisión "
+                       f"({sum(len(s['grupos']) for s in segmentos)} grupos)")
         self._limpiar_tomas()
         self._publicar()
 
-    def _procesar(self, toma: dict, inicio: float, duracion: float, silencios: list,
-                  cuenta: dict) -> str | None:
-        """Corta y guarda la toma. Devuelve el álbum (el último), o None si no
-        se reconoció ningún disco (entonces va entera a «Vinilo desconocido»)."""
-        return self._guardar(toma, self._proponer(toma, inicio, duracion, silencios), cuenta)
+    def _cerrada(self, toma: dict, segmentos: list[dict], sin_revisar: str | None,
+                 revision_: str = "algoritmo") -> None:
+        """Guarda los segmentos (o la toma entera, si no hay) y lo apunta en el
+        log y en `ultima_toma`. `sin_revisar`: el motivo, None si no aplica."""
+        cuenta = {"guardadas": 0, "descartadas": 0, "sin_corte": 0}
+        album = self._guardar(toma, segmentos, cuenta, revision_)
+        resultado = "desconocido" if album is None else ("guardada" if cuenta["guardadas"] else "nada")
+        revisada = album is not None and revision_ == "pi"
+        nota = ""
+        if album is not None:
+            nota = " (revisado por pi)" if revisada else f" (sin revisar: {sin_revisar})"
+            self.fallidas_seguidas = 0 if revisada else self.fallidas_seguidas + 1
+        self.d.log(f"toma cerrada: {cuenta['guardadas']} guardadas, {cuenta['descartadas']} "
+                   f"descartadas, {cuenta['sin_corte']} sin corte"
+                   + (f" ({album})" if album else " (disco no reconocido)") + nota)
+        self.ultima_toma = {"album": album or bib.DESCONOCIDO, **cuenta, "resultado": resultado,
+                            "cuando": self.d.ahora().isoformat(timespec="seconds"),
+                            "revisada": revisada,
+                            "motivo_sin_revisar": "" if revisada or album is None else sin_revisar}
+
+    # ── Revisión ─────────────────────────────────────────────────────────
+
+    def _albumes(self, segmentos: list[dict]) -> dict:
+        """Los álbumes ya guardados de los discos de la propuesta (`encargo.json`)."""
+        albumes = {}
+        for seg in segmentos:
+            dir_album = bib.carpeta(self.raiz, self._disco(seg), self.d.ahora())
+            guardada = bib.release_guardada(dir_album)
+            if guardada:
+                albumes[seg["rgid"]] = {"release_id": guardada,
+                                        "grabadas": sorted(bib.posiciones_grabadas(dir_album)),
+                                        "regrabar": self._regrabar(seg["rgid"])}
+        return albumes
+
+    def _retomar_encargos(self) -> None:
+        """Al arrancar: los encargos sin `guardado`, en orden. Los segmentos se
+        recalculan al guardar (hace falta MusicBrainz)."""
+        ya = {p["toma"]["nombre"] for p in self.pendientes}
+        carpetas = sorted((c for c in self.revision.iterdir() if c.is_dir()),
+                          key=lambda c: (len(c.name), c.name)) if self.revision.exists() else []
+        for carpeta in carpetas:
+            if carpeta.name in ya or (carpeta / "guardado").exists():
+                continue
+            flac = self.tomas / f"{carpeta.name}.flac"
+            if not flac.exists():
+                self.d.log(f"encargo {carpeta.name} sin toma (borrada): lo descarto")
+                (carpeta / "guardado").touch()
+                continue
+            enc = _leer_json(carpeta / "encargo.json")
+            meta = _leer_json(flac.with_suffix(".json"))     # el de la toma, el que escribe _cierra
+            try:
+                inicio = datetime.fromisoformat(meta["inicio"]).timestamp()
+                plazo = inicio + float(meta["duracion"]) + ESPERA_REVISION_S
+                list(meta["silencios"])
+            except (KeyError, TypeError, ValueError) as e:
+                self.d.log(f"encargo {carpeta.name}: la toma no tiene un .json legible ({e!r}): "
+                           "lo descarto")
+                (carpeta / "guardado").touch()
+                continue
+            self.pendientes.append({
+                "toma": {"nombre": carpeta.name, "flac": flac, "inicio": inicio}, "meta": meta,
+                "carpeta": carpeta, "segmentos": None, "plazo": plazo,
+                "rgids": [p.get("rgid") for p in enc.get("propuesta") or [] if isinstance(p, dict)]})
+            self.d.log(f"encargo {carpeta.name} pendiente: lo retomo")
+
+    def _guardar_pendiente(self) -> bool:
+        """Guarda la toma pendiente más antigua si ya está lista (decisión,
+        error del revisor o plazo vencido). True si ha guardado algo."""
+        if not self.pendientes:
+            return False
+        p = self.pendientes[0]
+        ahora = self.d.ahora().timestamp()
+        if p.get("reintento", 0) > ahora:
+            return False
+        carpeta, toma, meta = p["carpeta"], p["toma"], p["meta"]
+        decision = revision.leer_decision(carpeta)
+        error = carpeta / "error.txt"
+        if decision is None and not error.exists() and ahora < p["plazo"]:
+            return False          # un decision.json a medio escribir cuenta como «aún no»
+        if not toma["flac"].exists():
+            self.d.log(f"encargo {toma['nombre']} sin toma (borrada): lo descarto")
+            return self._hecha(carpeta)
+        silencios, duracion = meta["silencios"], meta["duracion"]
+        if p["segmentos"] is None:
+            # Retomado al arrancar: sin MusicBrainz, la propuesta saldría vacía
+            # y la toma iría a «Vinilo desconocido».
+            try:
+                for rgid in p["rgids"]:
+                    if rgid:
+                        self.d.ediciones(rgid)
+            except (OSError, ValueError) as e:
+                self.d.log(f"MusicBrainz no responde ({e}): la toma {toma['nombre']} sigue pendiente")
+                p["reintento"] = ahora + REINTENTO_MB_S
+                return False
+            p["segmentos"] = self._proponer(toma, toma["inicio"], duracion, silencios)
+        else:
+            # Otra toma del mismo disco pudo guardarse mientras esta esperaba.
+            for seg in p["segmentos"]:
+                self._cortar_segmento(seg, silencios)
+        segmentos, motivo, revisados = p["segmentos"], None, None
+        if decision is not None:
+            revisados, motivo = self._validar(decision, p, silencios, duracion)
+            if revisados is None:
+                self.d.log(f"decisión de pi rechazada: {motivo}")
+            elif decision.get("resumen"):
+                self.d.log(f"pi: {str(decision['resumen']).strip()[:300]}")
+        elif error.exists():
+            try:
+                linea = (error.read_text(encoding="utf-8").strip().splitlines() or [""])[0]
+            except (OSError, ValueError):
+                linea = ""
+            motivo = f"el revisor falló: {linea[:200]}" if linea else "el revisor falló"
+        else:
+            motivo = f"el revisor no respondió en {ESPERA_REVISION_S // 60} min"
+        if revisados is not None:
+            self._cerrada(toma, revisados, None, "pi")
+        else:
+            self._cerrada(toma, segmentos, motivo)
+        return self._hecha(carpeta)
+
+    def _hecha(self, carpeta: Path) -> bool:
+        (carpeta / "guardado").touch()
+        self.pendientes.pop(0)
+        self._publicar()
+        return True
+
+    def _validar(self, decision: dict, p: dict, silencios: list,
+                 duracion: float) -> tuple[list[dict] | None, str]:
+        toma = p["toma"]
+        discos = decision.get("discos")
+        eds: dict[str, list] = {}
+        for d in discos if isinstance(discos, list) else []:
+            rgid = d.get("rgid") if isinstance(d, dict) else None
+            if isinstance(rgid, str) and rgid and rgid not in eds:
+                try:
+                    eds[rgid] = self.d.ediciones(rgid)
+                except (OSError, ValueError):
+                    return None, "MusicBrainz no responde"
+        lineas = self._lineas(toma["inicio"], toma["inicio"] + duracion)
+        oidos = {l["musicbrainz"] for l in lineas if l.get("musicbrainz")}
+        return revision.validar(decision, p["segmentos"], eds, silencios, duracion,
+                                lambda t: self.d.nivel_min(toma["flac"], t),
+                                self._albumes(p["segmentos"]), self._coleccion(), oidos)
+
+    def _coleccion(self) -> set[int]:
+        """Los ids de la colección de Discogs, de la caché de las herramientas
+        (el grabador no habla con Discogs: no tiene el token)."""
+        discos = _leer_json(self.datos / "cache" / "discogs-coleccion.json").get("discos")
+        return {d["id"] for d in discos if isinstance(d, dict) and isinstance(d.get("id"), int)
+                and not isinstance(d.get("id"), bool)} if isinstance(discos, list) else set()
 
     def _proponer(self, toma: dict, inicio: float, duracion: float, silencios: list) -> list[dict]:
         """Qué hay en la toma: un dict por segmento (las claves de `_pasadas`
@@ -406,10 +592,11 @@ class Grabador:
         return segmentos
 
     def _guardar(self, toma: dict, segmentos: list[dict], cuenta: dict,
-                 notas: dict | None = None, revision: str = "algoritmo") -> str | None:
+                 revision_: str = "algoritmo") -> str | None:
         """Guarda los grupos de cada segmento. Devuelve el álbum (el último), o
         None si no se reconoció ningún disco (entonces la toma entera va a
-        «Vinilo desconocido»). `notas`: {(rgid, posición de la primera): nota}."""
+        «Vinilo desconocido»). Las notas del revisor van en `seg["notas"]`:
+        {posición de la primera del grupo: nota}."""
         if not segmentos:
             destino = self.raiz / ".trabajo" / f"{toma['nombre']}-desconocido.flac"
             shutil.copyfile(toma["flac"], destino)
@@ -419,7 +606,7 @@ class Grabador:
             return None
         album = None
         for seg in segmentos:
-            album = self._guardar_segmento(toma, seg, cuenta, notas, revision)
+            album = self._guardar_segmento(toma, seg, cuenta, revision_)
         return album
 
     def _reasignar(self, tramos: list[tuple[str, list[dict]]]) -> list[tuple[str, list[dict]]]:
@@ -520,9 +707,9 @@ class Grabador:
                          portada=linea.get("portada") or None, release_id=cara.release_id,
                          artista_id=(credito[0].get("artist") or {}).get("id") if credito else None)
 
-    def _guardar_segmento(self, toma: dict, seg: dict, cuenta: dict, notas: dict | None,
-                          revision: str) -> str:
+    def _guardar_segmento(self, toma: dict, seg: dict, cuenta: dict, revision_: str) -> str:
         cara, rgid, grupos = seg["cara"], seg["rgid"], seg["grupos"]
+        notas = seg.get("notas") or {}
         disco = self._disco(seg)
         dir_album = bib.carpeta(self.raiz, disco, self.d.ahora())
         regrabar = self._regrabar(rgid)
@@ -557,8 +744,9 @@ class Grabador:
                 portada = self.d.portada(disco.portada) or b""
             tmp = self.raiz / ".trabajo" / f"{toma['nombre']}-{posiciones[0]}.flac"
             self.d.extraer(toma["flac"], gr.inicio, gr.fin, tmp)
+            nota = notas.get(posiciones[0], "")
             destino = bib.guardar_grupo(tmp, dir_album, disco, cans, titulo, gr.confianza,
-                                        toma["nombre"], portada or None)
+                                        toma["nombre"], portada or None, nota, revision_)
             self._letra(destino, cans, disco)
             if not self.d.avisar(destino):
                 self.d.log("aviso a Jellyfin fallido (lo verá en su próximo escaneo)")
@@ -566,7 +754,8 @@ class Grabador:
             if gr.confianza == "sin_corte":
                 cuenta["sin_corte"] += 1
             self.d.log(f"{nombre}: {_mmss(largo)}, corte {gr.confianza} → "
-                       + ("sustituida" if sustituye else "guardada"))
+                       + ("sustituida" if sustituye else "guardada")
+                       + (f" ({nota})" if nota else ""))
             if sustituye:
                 self._sustituida(posiciones, dir_album)
         self.ultimo = {"rgid": rgid, "artista": disco.artista, "album": disco.album}
@@ -583,13 +772,21 @@ class Grabador:
             destino.with_suffix(letra[1]).write_text(letra[0], encoding="utf-8")
 
     def _limpiar_tomas(self) -> None:
+        """Tomas y carpetas de revisión de más de 7 días."""
         ahora = self.d.ahora().timestamp()
-        for f in self.tomas.glob("*") if self.tomas.exists() else []:
-            try:
-                if ahora - f.stat().st_mtime > TOMAS_DIAS * 86400:
-                    f.unlink()
-            except OSError:
-                pass
+        pendientes = {p["toma"]["nombre"] for p in self.pendientes}
+        for d in (self.tomas, self.revision):
+            for f in d.glob("*") if d.exists() else []:
+                try:
+                    if ahora - f.stat().st_mtime <= TOMAS_DIAS * 86400 or \
+                            f.name.split(".", 1)[0] in pendientes:
+                        continue
+                    if f.is_dir():
+                        shutil.rmtree(f)
+                    else:
+                        f.unlink()
+                except OSError:
+                    pass
 
     # ── Volver a grabar ──────────────────────────────────────────────────
 
@@ -626,6 +823,8 @@ class Grabador:
             grabando = {"artista": dt.get("artista", ""), "album": dt.get("album", ""),
                         "desde": datetime.fromtimestamp(desde).astimezone().isoformat(timespec="seconds")}
         e = {"grabando": grabando, "ultimo": self.ultimo, "ultima_toma": self.ultima_toma,
+             "revision": {"pendientes": len(self.pendientes),
+                          "fallidas_seguidas": self.fallidas_seguidas},
              "actualizado": self.d.ahora().isoformat(timespec="seconds")}
         carpeta = self.datos / "estado"
         carpeta.mkdir(parents=True, exist_ok=True)
@@ -668,6 +867,7 @@ def main() -> None:                                          # pragma: no cover 
     clave_jf = os.environ.get("VINILO_GRABAR_JELLYFIN_KEY", "")
     jf_raiz = os.environ.get("VINILO_GRABAR_JELLYFIN_RAIZ", "/media/vinilos").rstrip("/")
     url_aviso = os.environ.get("VINILO_GRABAR_AVISO_URL", "")
+    raiz_host = os.environ.get("VINILO_GRABAR_RAIZ_HOST", "/srv/vinilos")
 
     def avisar(ruta: Path) -> bool:
         return bool(url and clave_jf) and jellyfin.avisar(
@@ -679,7 +879,7 @@ def main() -> None:                                          # pragma: no cover 
                 ediciones=musicbrainz.ediciones, portada=_portada, avisar=avisar,
                 avisar_vuelta=(lambda t, m: aviso.enviar(url_aviso, t, m)) if url_aviso else None,
                 letra=letras.buscar)
-    grabador = Grabador(deps, raiz, control, datos)
+    grabador = Grabador(deps, raiz, control, datos, raiz_host)
 
     latido = datos / "latido"
     sano = threading.Event()

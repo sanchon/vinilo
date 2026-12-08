@@ -25,12 +25,13 @@ mal()  { echo "FALLA $1"; fallos=$((fallos + 1)); }
 tiene()   { if printf '%s' "$2" | grep -qF -- "$3"; then ok "$1"; else mal "$1 (falta: $3)"; fi; }
 notiene() { if printf '%s' "$2" | grep -qF -- "$3"; then mal "$1 (sobra: $3)"; else ok "$1"; fi; }
 
-ultimo() {  # $1 = rgid, $2 = resultado (guardada), $3 = guardadas (5)
+ultimo() {  # $1 = rgid, $2 = resultado (guardada), $3 = guardadas (5), $4 = revisión (sin la clave)
+    if [ -n "${4:-}" ]; then rev=", \"revisada\": $4, \"motivo_sin_revisar\": \"x\""; else rev=""; fi
     cat > "$T/grabar/estado.json" <<J
 {"grabando": null,
  "ultimo": {"rgid": "$1", "artista": "Phil Collins", "album": "…But Seriously <b>"},
  "ultima_toma": {"album": "…But Seriously <b>", "guardadas": ${3:-5}, "descartadas": 1, "sin_corte": 0,
-                 "resultado": "${2:-guardada}", "cuando": "2026-11-29T21:05:33+01:00"},
+                 "resultado": "${2:-guardada}", "cuando": "2026-11-29T21:05:33+01:00"$rev},
  "actualizado": "2026-11-29T21:05:33+01:00"}
 J
 }
@@ -59,6 +60,12 @@ preparar; ultimo "$RGID" nada 0
 tiene "nada guardado" "$(cgi "")" "Última escucha: nada guardado de …But Seriously &lt;b&gt; (ya estaba grabado o a medias) (21:05)"
 preparar; ultimo "$RGID" desconocido 0
 tiene "desconocido" "$(cgi "")" "Última escucha: disco no reconocido, guardado entero (21:05)"
+preparar; ultimo "$RGID" guardada 5 true
+tiene "revisado por pi" "$(cgi "")" "Última escucha: 5 canciones guardadas de …But Seriously &lt;b&gt; (21:05, revisado)"
+preparar; ultimo "$RGID" guardada 5 false
+tiene "sin revisar" "$(cgi "")" "Última escucha: 5 canciones guardadas de …But Seriously &lt;b&gt; (21:05, sin revisar)"
+preparar; ultimo "$RGID" desconocido 0 false
+tiene "desconocido no se revisa" "$(cgi "")" "Última escucha: disco no reconocido, guardado entero (21:05)</p>"
 preparar; ultimo "$RGID"
 html=$(cgi "")
 tiene "botón volver a grabar" "$html" 'href="?accion=regrabar"'

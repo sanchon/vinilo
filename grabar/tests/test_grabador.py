@@ -30,17 +30,18 @@ RGID = "822d9247-6059-3716-b1f9-f7b95526f721"
 OTRO = "11111111-2222-3333-4444-555555555555"
 RECOPILATORIO = "99999999-8888-7777-6666-555555555555"
 PRIMER_LP = "77777777-6666-5555-4444-333333333333"
+LARGO = "44444444-3333-2222-1111-000000000000"      # canciones de 40 s: grupos revisables (≥30 s)
 S = 20.0          # duración de cada canción
 CARA_A = ["Uno", "Dos", "Tres", "Cuatro", "Cinco"]
 CARA_B = ["Seis", "Siete", "Ocho", "Nueve", "Diez"]
 PORTADA = b"\xff\xd8\xff\xe0portada"
 
 
-def release(rid, caras, artista="Phil Collins"):
+def release(rid, caras, artista="Phil Collins", s=S):
     pistas = []
     for letra, titulos in caras.items():
         for k, t in enumerate(titulos, 1):
-            pistas.append({"number": f"{letra}{k}", "title": t, "length": int(S * 1000),
+            pistas.append({"number": f"{letra}{k}", "title": t, "length": int(s * 1000),
                            "id": f"trk-{t}", "recording": {"id": f"rec-{t}"}})
     return {"id": rid, "title": "Disco", "artist-credit": [{"name": artista, "artist": {"id": "art"}}],
             "media": [{"format": '12" Vinyl', "position": 1, "tracks": pistas}]}
@@ -49,7 +50,8 @@ def release(rid, caras, artista="Phil Collins"):
 EDICIONES = {RGID: [release("lp-1", {"A": CARA_A, "B": CARA_B})],
              OTRO: [release("lp-2", {"A": ["Alfa", "Beta", "Gamma"]}, artista="Otro")],
              RECOPILATORIO: [release("lp-3", {"A": ["Tres", "Zeta"]}, artista="Varios")],
-             PRIMER_LP: [release("lp-4", {"A": ["Dos", "Uno", "Omega"]})]}
+             PRIMER_LP: [release("lp-4", {"A": ["Dos", "Uno", "Omega"]})],
+             LARGO: [release("lp-5", {"A": ["Norte", "Sur", "Este", "Oeste"]}, artista="Largo", s=40)]}
 
 
 def _medio_s(db, ruido):
@@ -137,12 +139,26 @@ class Guion:
         return Lector()
 
 
+def _error_al_instante(carpeta):
+    (carpeta / "error.txt").write_text("revisor simulado: sin decisión\n")
+
+
 class Mundo:
+    """El grabador con un Guion. `revisor(carpeta)` hace de vinilo-revisor:
+    se llama una vez por encargo nuevo, justo tras el paso que lo escribe, y
+    puede dejar `decision.json`, `error.txt` o nada (None: nada). Por defecto
+    falla al instante, así que se guarda la propuesta del algoritmo como antes.
+    `adelanto` mueve el reloj (segundos) sin leer el stream."""
+
     def __init__(self, tmp_path, tramos, **kw):
         self.guion = Guion(tramos, **kw)
         self.raiz, self.control, self.datos = tmp_path / "vinilos", tmp_path / "control", \
             tmp_path / "datos"
-        self.control.mkdir()
+        self.control.mkdir(exist_ok=True)
+        self.revisor = _error_al_instante
+        self.encargos_vistos = set()
+        self.adelanto = 0.0
+        self.niveles = []               # (flac, t) pedidos a nivel_min
         self.lineas, self.avisos, self.estados_json, self.vueltas = [], [], [], []
         self.webhook_ok = True
         self.letras = []                # (artista, título, álbum, segundos) pedidas a LrcLib
@@ -164,10 +180,31 @@ class Mundo:
                       lector=self.guion.lector, ediciones=ediciones, en_segundo_plano=fondo,
                       portada=lambda url: PORTADA,
                       avisar=lambda ruta: self.avisos.append(ruta) or True,
-                      ahora=self.guion.ahora, dormir=self.guion.dormir, log=self.lineas.append,
-                      avisar_vuelta=self._vuelta, letra=self._letra)
+                      ahora=self.ahora, dormir=self.guion.dormir, log=self.lineas.append,
+                      avisar_vuelta=self._vuelta, letra=self._letra, nivel_min=self._nivel_min)
         self.grabador = g.Grabador(deps, self.raiz, self.control, self.datos)
+        paso = self.grabador.paso
+
+        def paso_y_revisor():
+            paso()
+            self._revisar()
+        self.grabador.paso = paso_y_revisor
         self.grabador.arrancar()
+
+    def ahora(self):
+        return self.guion.ahora() + timedelta(seconds=self.adelanto)
+
+    def _nivel_min(self, flac, t):
+        self.niveles.append((flac, t))
+        return g.nivel_min(flac, t)         # el de producción, con ffmpeg sobre la toma
+
+    def _revisar(self):
+        rev = self.raiz / ".revision"
+        for c in sorted(rev.iterdir()) if rev.exists() else []:
+            if c.name not in self.encargos_vistos and (c / "encargo.json").exists():
+                self.encargos_vistos.add(c.name)
+                if self.revisor:
+                    self.revisor(c)
 
     def _letra(self, artista, titulo, album, segundos):
         self.letras.append((artista, titulo, album, segundos))
@@ -350,7 +387,7 @@ def test_proponer_no_escribe_nada(tmp_path):
     assert len(segmentos) == 1 and len(segmentos[0]["grupos"]) == 5
     assert all(gr.guardar for gr in segmentos[0]["grupos"])
     assert {"w0", "w1"} <= set(segmentos[0])
-    assert sorted(p.name for p in m.raiz.iterdir()) == [".tomas", ".trabajo"]
+    assert sorted(p.name for p in m.raiz.iterdir()) == [".revision", ".tomas", ".trabajo"]
     assert not list((m.raiz / ".trabajo").iterdir()) and len(m.avisos) == avisos
 
 
@@ -482,3 +519,325 @@ def test_letras_junto_a_cada_cancion(tmp_path):
     assert (m.album / "01 Uno.lrc").read_text() == "[00:01.00] Uno"
     assert ("Phil Collins", "Uno", "…But Seriously", S) in m.letras   # con la duración de MusicBrainz
     assert not [l for l in m.letras if l[1] in ("Cuatro", "Cinco")]
+
+
+# --- Revisión de pi (diseño 2026-12-08, vinilo-revisor) ------------------------
+
+def _largo(t):
+    return cancion(t, rgid=LARGO, album="Largo")
+
+
+# Sur y Este separadas por medio segundo de surco: no llega a silencio de la
+# toma (≥1 s), así que el algoritmo las junta; con ventana fina sí se ve.
+TRAMOS_LARGO = [(5, "s", None), (40, "m", _largo("Norte")), (3, "s", None), (40, "m", _largo("Sur")),
+                (0.5, "s", None), (40, "m", _largo("Este")), (3, "s", None),
+                (40, "m", _largo("Oeste")), (50, "s", None)]
+HUECO_SUR_ESTE = 5 + 40 + 3 + 40 + 0.25        # segundo del stream
+
+
+def _album_largo(m):
+    return m.raiz / "Largo" / "Largo (1989)"
+
+
+def _encargos(m):
+    rev = m.raiz / ".revision"
+    return sorted(rev.iterdir()) if rev.exists() else []
+
+
+def _encargo(m, n=0):
+    carpeta = _encargos(m)[n]
+    return carpeta, json.loads((carpeta / "encargo.json").read_text())
+
+
+def _segundo_de_toma(enc, segundo_stream):
+    return segundo_stream - (datetime.fromisoformat(enc["inicio"]) - T0).total_seconds()
+
+
+def _decision(enc, grupos=None, nota=None):
+    """La propuesta del encargo como decisión de pi (o con otros grupos)."""
+    discos = []
+    for p in enc["propuesta"]:
+        gs = grupos if grupos is not None else [
+            {k: gr[k] for k in ("posiciones", "inicio", "fin", "confianza")}
+            for gr in p["grupos"] if gr["guardar"]]
+        if nota:
+            gs = [dict(gr, nota=nota) for gr in gs]
+        discos.append({"rgid": p["rgid"], "release_id": p["release_id"], "inicio": p["inicio"],
+                       "fin": p["fin"], "grupos": gs})
+    return {"resumen": "revisado en el test", "discos": discos}
+
+
+def _escribir_decision(carpeta, decision):
+    (carpeta / "decision.json").write_text(json.dumps(decision, ensure_ascii=False))
+
+
+def _estado(m):
+    return json.loads((m.datos / "estado" / "estado.json").read_text())
+
+
+def _pistas(d):
+    return json.loads((d / ".vinilo-grabar.json").read_text())["pistas"]
+
+
+def test_decision_revisada_se_guarda(tmp_path):
+    m = Mundo(tmp_path, TRAMOS_LARGO)
+    m.revisor = None
+    m.correr()
+    assert not _album_largo(m).exists()               # nada guardado sin la decisión
+    carpeta, enc = _encargo(m)
+    assert [gr["posiciones"] for gr in enc["propuesta"][0]["grupos"]] == [["A1"], ["A2", "A3"], ["A4"]]
+    sur_este = enc["propuesta"][0]["grupos"][1]
+    hueco = _segundo_de_toma(enc, HUECO_SUR_ESTE)
+    grupos = [{k: gr[k] for k in ("posiciones", "inicio", "fin", "confianza")}
+              for gr in enc["propuesta"][0]["grupos"]]
+    grupos[1:2] = [{"posiciones": ["A2"], "inicio": sur_este["inicio"], "fin": hueco, "confianza": "alta"},
+                   {"posiciones": ["A3"], "inicio": hueco, "fin": sur_este["fin"], "confianza": "alta",
+                    "nota": "Discogs: 3:57"}]
+    _escribir_decision(carpeta, _decision(enc, grupos))
+    m.correr()
+    assert m.ficheros(_album_largo(m)) == ["01 Norte.flac", "02 Sur.flac", "03 Este.flac",
+                                           "04 Oeste.flac"]
+    pistas = _pistas(_album_largo(m))
+    assert {p["revision"] for p in pistas.values()} == {"pi"}
+    assert pistas["A3"]["nota"] == "Discogs: 3:57" and pistas["A2"]["nota"] == ""
+    assert m.log("A3 Este: ") and m.log("A3 Este: ")[0].endswith("→ guardada (Discogs: 3:57)")
+    assert m.log("toma cerrada: 4 guardadas") and m.log("(revisado por pi)")
+    assert m.niveles and all(f.name == f"{enc['toma']}.flac" for f, _ in m.niveles)
+    assert (carpeta / "guardado").exists()
+    e = _estado(m)
+    assert e["ultima_toma"]["revisada"] is True and e["ultima_toma"]["motivo_sin_revisar"] == ""
+    assert e["revision"] == {"pendientes": 0, "fallidas_seguidas": 0}
+
+
+def test_sin_decision_a_los_15_min_guarda_la_propuesta(tmp_path):
+    m = Mundo(tmp_path, TRAMOS_LARGO)
+    m.revisor = None
+    m.correr()
+    m.adelanto = g.ESPERA_REVISION_S - 60
+    m.correr()
+    assert not _album_largo(m).exists()
+    assert _estado(m)["revision"]["pendientes"] == 1
+    m.adelanto = g.ESPERA_REVISION_S + 1
+    m.correr()
+    assert m.ficheros(_album_largo(m)) == ["01 Norte.flac", "02 Sur _ Este.flac", "04 Oeste.flac"]
+    assert {p["revision"] for p in _pistas(_album_largo(m)).values()} == {"algoritmo"}
+    assert m.log("toma cerrada: 3 guardadas") and \
+        m.log("(sin revisar: el revisor no respondió en 15 min)")
+    e = _estado(m)
+    assert e["revision"] == {"pendientes": 0, "fallidas_seguidas": 1}
+    assert e["ultima_toma"]["revisada"] is False
+    assert e["ultima_toma"]["motivo_sin_revisar"] == "el revisor no respondió en 15 min"
+
+
+def test_error_del_revisor_guarda_la_propuesta(tmp_path):
+    m = Mundo(tmp_path, TRAMOS_LARGO)
+    m.revisor = lambda c: (c / "error.txt").write_text("pi no responde (HTTP 502)\nmás detalle\n")
+    m.correr()
+    assert m.ficheros(_album_largo(m)) == ["01 Norte.flac", "02 Sur _ Este.flac", "04 Oeste.flac"]
+    assert m.log("(sin revisar: el revisor falló: pi no responde (HTTP 502))")
+    assert _estado(m)["revision"]["fallidas_seguidas"] == 1
+
+
+def test_decision_no_valida_guarda_la_propuesta(tmp_path):
+    m = Mundo(tmp_path, TRAMOS_LARGO)
+    m.revisor = None
+    m.correr()
+    carpeta, enc = _encargo(m)
+    grupos = [{k: gr[k] for k in ("posiciones", "inicio", "fin", "confianza")}
+              for gr in enc["propuesta"][0]["grupos"]]
+    sur_este = grupos[1]
+    medio = _segundo_de_toma(enc, HUECO_SUR_ESTE - 10)     # en plena música de Sur
+    grupos[1:2] = [dict(sur_este, posiciones=["A2"], fin=medio),
+                   dict(sur_este, posiciones=["A3"], inicio=medio)]
+    _escribir_decision(carpeta, _decision(enc, grupos))
+    m.correr()
+    assert m.ficheros(_album_largo(m)) == ["01 Norte.flac", "02 Sur _ Este.flac", "04 Oeste.flac"]
+    rechazo = m.log("(sin revisar: A2: corte en el segundo")
+    assert rechazo and "en plena música" in rechazo[0]
+    assert {p["revision"] for p in _pistas(_album_largo(m)).values()} == {"algoritmo"}
+
+
+def test_no_guarda_mientras_esta_conectado(tmp_path):
+    # La decisión de la primera toma llega con la segunda sonando: nada se
+    # guarda hasta cerrar la segunda, y el stream se lee sin cortes.
+    tramos = cara(CARA_A, hueco=0) + [(50, "s", None), (5, "r", None)] + \
+        cara(CARA_B, hueco=0) + [(50, "s", None)]
+    m = Mundo(tmp_path, tramos)
+    m.revisor = None
+    while len(m.log("empieza una toma")) < 2:
+        m.grabador.paso()
+    carpeta, enc = _encargo(m)
+    _escribir_decision(carpeta, _decision(enc, nota="como la propuesta"))
+    while m.grabador.toma is not None:
+        m.grabador.paso()
+        assert not m.album.exists() and not (carpeta / "guardado").exists()
+    assert m.guion.paradas and len(m.guion.paradas) == 2   # una por cierre, ninguna más
+    _error_al_instante(_encargos(m)[1])
+    m.correr()
+    assert m.ficheros() == ["01 Cara A.flac", "06 Cara B.flac"]
+    pistas = _pistas(m.album)
+    assert pistas["A1"]["revision"] == "pi" and pistas["B1"]["revision"] == "algoritmo"
+    assert len(m.guion.paradas) == 2 and m.guion.lectores == 2
+
+
+def test_dos_tomas_pendientes_en_orden(tmp_path):
+    tramos = cara(CARA_A, hueco=0) + [(50, "s", None), (5, "r", None)] + \
+        cara(CARA_B, hueco=0) + [(50, "s", None)]
+    m = Mundo(tmp_path, tramos)
+    m.revisor = None
+    m.correr()
+    assert len(_encargos(m)) == 2 and _estado(m)["revision"]["pendientes"] == 2
+    primera, enc1 = _encargo(m, 0)
+    segunda, enc2 = _encargo(m, 1)
+    _escribir_decision(segunda, _decision(enc2, nota="segunda"))     # la segunda llega antes
+    m.correr()
+    assert not m.album.exists()                       # en orden: espera a la primera
+    _escribir_decision(primera, _decision(enc1, nota="primera"))
+    m.correr()
+    assert m.ficheros() == ["01 Cara A.flac", "06 Cara B.flac"]
+    cerradas = m.log("toma cerrada")
+    assert len(cerradas) == 2 and all("(revisado por pi)" in l for l in cerradas)
+    assert m.log("A1 Uno (+4)")[0] and \
+        m.lineas.index(m.log("A1 Uno (+4)")[0]) < m.lineas.index(m.log("B1 Seis (+4)")[0])
+    assert (_pistas(m.album)["A1"]["nota"], _pistas(m.album)["B1"]["nota"]) == ("primera", "segunda")
+    assert _estado(m)["revision"]["pendientes"] == 0
+
+
+def test_decision_a_medias_espera(tmp_path):
+    m = Mundo(tmp_path, cara(CARA_A, hueco=0) + [(50, "s", None)])
+    m.revisor = None
+    m.correr()
+    carpeta, enc = _encargo(m)
+    texto = json.dumps(_decision(enc))
+    (carpeta / "decision.json").write_text(texto[:len(texto) // 2])
+    m.correr()
+    assert not m.album.exists() and _estado(m)["revision"]["pendientes"] == 1
+    (carpeta / "decision.json").write_text(texto)
+    m.correr()
+    assert m.ficheros() == ["01 Cara A.flac"] and m.log("(revisado por pi)")
+
+
+def test_arranque_retoma_encargo(tmp_path):
+    tramos = cara(CARA_A, hueco=0) + [(50, "s", None)]
+    m = Mundo(tmp_path, tramos)
+    m.revisor = None
+    m.correr()
+    carpeta, enc = _encargo(m)
+    _escribir_decision(carpeta, _decision(enc, nota="tras reiniciar"))
+    # El grabador se reinicia: otro proceso, con el registro ya escrito.
+    m2 = Mundo(tmp_path, tramos)
+    m2.guion.pos = len(m2.guion.datos)
+    assert _estado(m2)["revision"]["pendientes"] == 1
+    m2.correr()
+    assert m2.ficheros() == ["01 Cara A.flac"]
+    assert _pistas(m2.album)["A1"] ["revision"] == "pi" and m2.log("(revisado por pi)")
+    assert (carpeta / "guardado").exists()
+    m3 = Mundo(tmp_path, tramos)                      # ya guardado: no se retoma
+    assert _estado(m3)["revision"]["pendientes"] == 0
+
+
+def test_arranque_con_plazo_vencido_guarda_lo_suyo(tmp_path):
+    tramos = cara(CARA_A, hueco=0) + [(50, "s", None)]
+    m = Mundo(tmp_path, tramos)
+    m.revisor = None
+    m.correr()
+    m2 = Mundo(tmp_path, tramos)
+    m2.revisor = None
+    m2.guion.pos = len(m2.guion.datos)
+    m2.adelanto = g.ESPERA_REVISION_S
+    m2.correr()
+    assert m2.ficheros() == ["01 Cara A.flac"] and m2.log("sin revisar: el revisor no respondió")
+
+
+def test_encargo_sin_toma_se_descarta(tmp_path):
+    carpeta = tmp_path / "vinilos" / ".revision" / "1796000000000"
+    carpeta.mkdir(parents=True)
+    (carpeta / "encargo.json").write_text(json.dumps({
+        "version": 1, "toma": "1796000000000", "flac": "/srv/vinilos/.tomas/1796000000000.flac",
+        "inicio": "2026-11-20T10:00:00+01:00", "duracion": 100.0, "silencios": [],
+        "motivo": "silencio", "reconocidas": [], "propuesta": [], "albumes": {}}))
+    m = Mundo(tmp_path, cara(CARA_A[:2]) + [(50, "s", None)])
+    assert m.log("encargo 1796000000000 sin toma (borrada): lo descarto")
+    assert (carpeta / "guardado").exists() and _estado(m)["revision"]["pendientes"] == 0
+    m.correr()
+    assert m.ficheros() == ["01 Uno.flac", "02 Dos.flac"]
+
+
+def test_disco_desconocido_no_encarga(tmp_path):
+    m = Mundo(tmp_path, cara(CARA_A[:2]) + [(50, "s", None)])
+    m.guion.sin_registro = True
+    m.revisor = None
+    m.correr()
+    assert _encargos(m) == []
+    assert len(list((m.raiz / "Vinilo desconocido").glob("*/*.flac"))) == 1
+    assert m.log("toma cerrada") and not m.log("sin revisar") and not m.log("revisado")
+    assert _estado(m)["revision"] == {"pendientes": 0, "fallidas_seguidas": 0}
+
+
+def test_fallidas_seguidas_vuelve_a_cero(tmp_path):
+    tramos = cara(CARA_A[:2], hueco=0) + [(50, "s", None), (5, "r", None)]
+    tramos = tramos + tramos + tramos[:-1]
+    m = Mundo(tmp_path, tramos)
+    revisiones = iter(["error", "error", "pi"])
+
+    def revisor(c):
+        if next(revisiones) == "error":
+            _error_al_instante(c)
+        else:
+            _escribir_decision(c, _decision(json.loads((c / "encargo.json").read_text())))
+    m.revisor = revisor
+    fallidas = []
+    for _ in range(200000):
+        m.grabador.paso()
+        cerradas = len(m.log("toma cerrada"))
+        if cerradas > len(fallidas):
+            fallidas.append(_estado(m)["revision"]["fallidas_seguidas"])
+        if cerradas == 3:
+            break
+    assert fallidas == [1, 2, 0]
+
+
+def test_revision_se_borra_a_los_7_dias(tmp_path):
+    rev = tmp_path / "vinilos" / ".revision"
+    for nombre, dias in (("vieja", 8), ("nueva", 6)):
+        (rev / nombre).mkdir(parents=True)
+        (rev / nombre / "encargo.json").write_text("{}")
+        (rev / nombre / "guardado").write_text("")
+        t = (T0 - timedelta(days=dias)).timestamp()
+        os.utime(rev / nombre, (t, t))
+    Mundo(tmp_path, [(1, "s", None)])
+    assert sorted(p.name for p in rev.iterdir()) == ["nueva"]
+
+
+def test_nivel_min_con_ffmpeg(tmp_path):
+    # La toma de un Guion: música a −20 dB con medio segundo de surco a −50.
+    m = Mundo(tmp_path, [(5, "m", None), (0.5, "s", None), (5, "m", None), (50, "s", None)]).correr()
+    flac = next((m.raiz / ".tomas").glob("*.flac"))
+    # La toma empieza 0 s después del stream (la música ya sonaba).
+    assert g.nivel_min(flac, 5.25) < -45
+    assert g.nivel_min(flac, 2.5) > -25
+    assert g.nivel_min(flac, 0.2) > -25                  # cerca del principio no falla
+
+
+def test_toma_borrada_mientras_espera(tmp_path):
+    m = Mundo(tmp_path, cara(CARA_A, hueco=0) + [(50, "s", None)])
+    m.revisor = None
+    m.correr()
+    carpeta, enc = _encargo(m)
+    (m.raiz / ".tomas" / f"{enc['toma']}.flac").unlink()
+    _error_al_instante(carpeta)
+    m.correr()
+    assert m.log(f"encargo {enc['toma']} sin toma (borrada): lo descarto")
+    assert (carpeta / "guardado").exists() and not m.album.exists()
+    assert _estado(m)["revision"]["pendientes"] == 0
+
+
+def test_fallidas_seguidas_sobreviven_al_reinicio(tmp_path):
+    estado = tmp_path / "datos" / "estado"
+    estado.mkdir(parents=True)
+    (estado / "estado.json").write_text(json.dumps({"revision": {"pendientes": 0,
+                                                                 "fallidas_seguidas": 2}}))
+    m = Mundo(tmp_path, cara(CARA_A, hueco=0) + [(50, "s", None)])
+    assert _estado(m)["revision"]["fallidas_seguidas"] == 2
+    m.correr()
+    assert _estado(m)["revision"]["fallidas_seguidas"] == 3

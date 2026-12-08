@@ -239,7 +239,8 @@ if [ ! -f "$PAUSA" ] && [ "$emision" = "Activa" ] && [ -s "$TEMA" ]; then
         + "</div>"' "$TEMA" 2>/dev/null || true)
 fi
 
-# Grabación (vinilo-grabar): qué graba ahora o cómo acabó la última cara, y
+# Grabación (vinilo-grabar): qué graba ahora o cómo acabó la última toma (y
+# si la revisó pi: «revisado» / «sin revisar»; el motivo, en el log), y
 # el botón de volver a grabar el último disco. Sin estado.json (grabador
 # caído o sin desplegar) no sale nada.
 grabacion=""
@@ -257,7 +258,12 @@ if [ -s "$GRABAR" ]; then
                if $u.resultado == "desconocido" then "disco no reconocido, guardado entero"
                elif $u.resultado == "nada" then "nada guardado de \($u.album|@html) (ya estaba grabado o a medias)"
                else "\($u.guardadas) \(if $u.guardadas == 1 then "canción guardada" else "canciones guardadas" end) de \($u.album|@html)" end)
-            + " (\($hora|@html))</p>"
+            + " (\($hora|@html)"
+            + (.ultima_toma as $u |
+               if ($u | has("revisada")) and $u.resultado != "desconocido" then
+                   (if $u.revisada then ", revisado" else ", sin revisar" end)
+               else "" end)
+            + ")</p>"
          else "" end)
         + (if (.ultimo.rgid // "") != "" then
             (if $regrabar == "si" then
