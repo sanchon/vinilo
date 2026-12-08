@@ -42,6 +42,13 @@ def decision(**kw):
     return {"resumen": "x", "discos": [d]}
 
 
+def _corte(d, t, fin1=83.0):
+    """El corte entre A1 y A2 en el segundo t (A2 acaba en fin1)."""
+    gs = d["discos"][0]["grupos"]
+    gs[0]["fin"] = t
+    gs[1]["inicio"], gs[1]["fin"] = t, fin1
+
+
 def nivel(t):
     return -20.0
 
@@ -128,16 +135,14 @@ def test_descarte_de_posicion_guardada():
 
 def test_corte_en_plena_musica():
     d = decision()
-    d["discos"][0]["grupos"][1]["inicio"] = 52.0
-    d["discos"][0]["grupos"][0]["fin"] = 52.0
+    _corte(d, 43.0)
     segs, m = validar(d, silencios=[(0.0, 2.0), (498.0, 500.0)])
-    assert segs is None and "52" in m and "plena música" in m
+    assert segs is None and "43" in m and "plena música" in m
 
 
 def test_mismo_corte_con_nivel_bajo_vale():
     d = decision()
-    d["discos"][0]["grupos"][1]["inicio"] = 52.0
-    d["discos"][0]["grupos"][0]["fin"] = 52.0
+    _corte(d, 43.0)
     segs, m = validar(d, silencios=[(0.0, 2.0), (498.0, 500.0)], nivel_min=lambda t: -45.0)
     assert segs is not None and m == "ok"
 
@@ -277,3 +282,102 @@ def test_escribir_atomico(tmp_path):
         parar.set()
         t.join()
     assert lecturas[0] > 0 and not fallos
+
+
+SIN_SIL = [(0.0, 2.0), (498.0, 500.0)]
+
+
+# silencios de la toma salvo los de A1/A2 (los cambia cada test)
+SIL_RESTO = [(0.0, 2.0), (38.0, 42.0), (82.0, 84.0), (97.0, 99.0), (137.0, 139.0), (145.0, 147.0),
+             (185.0, 187.0), (193.0, 195.0), (233.0, 235.0), (498.0, 500.0)]
+
+
+def test_corte_pasado_de_silencio_no_vale():
+    d = decision()
+    _corte(d, 42.8)      # el silencio acaba en 42: el corte está 0,8 s dentro de la música
+    segs, m = validar(d, silencios=SIL_RESTO)
+    assert segs is None and "43" in m
+    _corte(d, 42.0)
+    segs, m = validar(d, silencios=SIL_RESTO)
+    assert segs is not None, m
+
+
+def test_posiciones_fuera_de_orden_entre_grupos():
+    d = decision()
+    d["discos"][0]["grupos"][0]["posiciones"] = ["A2"]
+    d["discos"][0]["grupos"][1]["posiciones"] = ["A1"]
+    segs, m = validar(d)
+    assert segs is None and "A1" in m and "orden" in m
+
+
+def test_cara_b_antes_que_la_a_vale():
+    d = decision()
+    for g, p in zip(d["discos"][0]["grupos"], ["B1", "B2", "A1", "A2", "A3"]):
+        g["posiciones"] = [p]
+    segs, m = validar(d)
+    assert segs is not None, m
+
+
+def test_mismo_rgid_con_dos_ediciones():
+    d = decision(inicio=0.0, fin=250.0)
+    d["discos"][0]["grupos"] = _grupos(5)[:5]
+    otro = deepcopy(d["discos"][0])
+    otro["release_id"] = "lp-2"
+    otro["inicio"], otro["fin"] = 250.0, 500.0
+    otro["grupos"] = [{"posiciones": ["A1"], "inicio": 260.0, "fin": 300.0}]
+    d["discos"].append(otro)
+    segs, m = validar(d, nivel_min=lambda t: -50.0)
+    assert segs is None and "lp-1" in m and "lp-2" in m
+
+
+def test_discogs_release_no_hashable():
+    for dr in ([1], {"a": 1}, True, "7"):
+        segs, m = validar(decision(discogs_release=dr), oidos=set(), coleccion={1, 7})
+        assert segs is None and "sin respaldo" in m
+
+
+def test_descartes_posiciones_como_texto():
+    d = decision()
+    d["discos"][0]["descartes"] = [{"posiciones": "B5", "nota": "x"}]
+    segs, m = validar(d)
+    assert segs is None and "lista" in m
+
+
+def test_basura_nunca_lanza():
+    basura = [{}, {"discos": "x"}, {"discos": [None]}, {"discos": [{"rgid": RGID, "release_id": [1]}]},
+              {"discos": [{"rgid": [1]}]},
+              decision(grupos=[{"posiciones": [1], "inicio": 0, "fin": 90}]),
+              decision(grupos=[None]), decision(inicio="a"),
+              decision(descartes=5), decision(descartes=[None]), decision(descartes=[{"posiciones": [[1]]}])]
+    for b in basura:
+        segs, m = validar(b)
+        assert segs is None and m, b
+    segs, m = validar(None)
+    assert segs is None and m
+
+
+def _con_referencia(ms):
+    ed = deepcopy(EDS)
+    ed[RGID][0]["media"][0]["tracks"][0]["length"] = ms
+    return ed
+
+
+def test_grupo_demasiado_largo_para_su_referencia():
+    d = decision(fin=800.0)
+    d["discos"][0]["grupos"] = [{"posiciones": ["A1"], "inicio": 0.0, "fin": 702.0}]
+    segs, m = rv.validar(d, [], _con_referencia(249700), [], 800.0, lambda t: -50.0, {}, set(), {RGID})
+    assert segs is None and "A1" in m and "11:42" in m and "4:10" in m
+
+
+def test_grupo_mas_corto_que_la_referencia_vale():
+    d = decision(fin=800.0)
+    d["discos"][0]["grupos"] = [{"posiciones": ["A1"], "inicio": 0.0, "fin": 234.0}]
+    segs, m = rv.validar(d, [], _con_referencia(321900), [], 800.0, lambda t: -50.0, {}, set(), {RGID})
+    assert segs is not None, m
+
+
+def test_sin_referencia_no_se_comprueba_el_largo():
+    d = decision(fin=800.0)
+    d["discos"][0]["grupos"] = [{"posiciones": ["A1"], "inicio": 0.0, "fin": 702.0}]
+    segs, m = rv.validar(d, [], _con_referencia(None), [], 800.0, lambda t: -50.0, {}, set(), {RGID})
+    assert segs is not None, m

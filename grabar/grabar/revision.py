@@ -112,10 +112,19 @@ def validar(decision: dict, segmentos: list[dict], eds: dict, silencios: list, d
             oidos: set) -> tuple[list[dict] | None, str]:
     """Comprueba la decisión del revisor. Devuelve los segmentos en el formato
     de `Grabador._proponer` (con `notas`) o `(None, motivo)`."""
+    try:
+        return _validar(decision, segmentos, eds, silencios, duracion, nivel_min, albumes,
+                        coleccion, oidos)
+    except Exception as e:  # noqa: BLE001 - la red de seguridad nunca debe romper al grabador
+        return None, f"decisión mal formada: {type(e).__name__}: {e}"
+
+
+def _validar(decision, segmentos, eds, silencios, duracion, nivel_min, albumes, coleccion, oidos):
     discos = decision.get("discos") if isinstance(decision, dict) else None
     if not isinstance(discos, list) or not discos:
         return None, "la decisión no trae ningún disco"
     resultado: list[dict] = []
+    ediciones: dict[str, str] = {}
     for n, d in enumerate(discos, 1):
         if not isinstance(d, dict):
             return None, f"disco {n}: formato incorrecto"
@@ -123,6 +132,10 @@ def validar(decision: dict, segmentos: list[dict], eds: dict, silencios: list, d
                              coleccion, oidos)
         if seg is None:
             return None, motivo
+        previa = ediciones.setdefault(seg["rgid"], seg["cara"].release_id)
+        if previa != seg["cara"].release_id:
+            return None, (f"disco {n} ({seg['rgid']}): dos ediciones distintas del mismo disco "
+                          f"({previa} y {seg['cara'].release_id})")
         resultado.append(seg)
     resultado.sort(key=lambda s: s["w0"])
     for a, b in zip(resultado, resultado[1:]):
@@ -138,7 +151,9 @@ def _disco(n, d, segmentos, eds, silencios, duracion, nivel_min, albumes, colecc
         return None, f"disco {n}: disco sin edición de MusicBrainz: aún no soportado"
     if not isinstance(rgid, str):
         return None, f"disco {n}: rgid incorrecto"
-    if rgid not in albumes and rgid not in oidos and d.get("discogs_release") not in coleccion:
+    dr = d.get("discogs_release")
+    en_coleccion = isinstance(dr, int) and not isinstance(dr, bool) and dr in coleccion
+    if rgid not in albumes and rgid not in oidos and not en_coleccion:
         return None, f"disco {n} ({rgid}): disco sin respaldo (no se oyó en la toma, no está guardado ni es de la colección)"
 
     # La edición que manda.
@@ -167,6 +182,7 @@ def _disco(n, d, segmentos, eds, silencios, duracion, nivel_min, albumes, colecc
     if not isinstance(grupos_dec, list) or not grupos_dec:
         return None, f"disco {n} ({rgid}): sin grupos"
     vistas: set[str] = set()
+    ultima: dict[str, int] = {}      # letra de cara → índice de la última pista usada
     grupos, notas = [], {}
     previo_fin = w0
     for g in grupos_dec:
@@ -186,6 +202,12 @@ def _disco(n, d, segmentos, eds, silencios, duracion, nivel_min, albumes, colecc
         idx = [indice[p] for p in pos]
         if idx != list(range(idx[0], idx[0] + len(idx))):
             return None, f"{et}: las posiciones de un grupo tienen que ser consecutivas y en orden"
+        for i in idx:
+            letra = pistas[i]["letra"]
+            if i <= ultima.get(letra, -1):
+                return None, (f"{et}: posiciones fuera de orden ({pistas[i]['posicion']} va después "
+                              f"de {pistas[ultima[letra]]['posicion']} en la cara {letra})")
+            ultima[letra] = i
         if ini < w0 - 1e-6 or fin > w1 + 1e-6:
             return None, f"{et}: el grupo ({ini:.0f}–{fin:.0f} s) cae fuera del tramo del disco ({w0:.0f}–{w1:.0f} s)"
         if fin <= ini:
@@ -194,6 +216,11 @@ def _disco(n, d, segmentos, eds, silencios, duracion, nivel_min, albumes, colecc
             return None, f"{et}: el grupo empieza en el segundo {ini:.0f}, antes de acabar el anterior ({previo_fin:.0f} s): desorden o solape"
         if fin - ini < GRUPO_MIN_S:
             return None, f"{et}: el grupo dura {fin - ini:.0f} s (menos de {GRUPO_MIN_S:.0f} s)"
+        refs = [pistas[i].get("duracion") for i in idx]
+        if all(refs):
+            ref = sum(refs)
+            if fin - ini > 1.3 * ref + 15:
+                return None, f"{et}: {_mmss(fin - ini)} es demasiado para {_mmss(ref)} de referencia"
         for t in (ini, fin):
             if t <= BORDE_S or t >= duracion - BORDE_S:
                 continue
@@ -208,7 +235,9 @@ def _disco(n, d, segmentos, eds, silencios, duracion, nivel_min, albumes, colecc
             notas[pos[0]] = nota.strip()
         previo_fin = fin
     for desc in d.get("descartes") or []:
-        for p in (desc.get("posiciones") or []) if isinstance(desc, dict) else []:
+        if not isinstance(desc, dict) or not isinstance(desc.get("posiciones") or [], list):
+            return None, f"disco {n} ({rgid}): en los descartes, posiciones debe ser una lista"
+        for p in desc.get("posiciones") or []:
             p = str(p).upper()
             if p not in indice:
                 return None, f"{p}: descarte de una posición que no existe en la edición {release_id}"
@@ -227,6 +256,6 @@ def _disco(n, d, segmentos, eds, silencios, duracion, nivel_min, albumes, colecc
 
 
 def _corte_valido(t: float, silencios: list, nivel_min: Callable[[float], float]) -> bool:
-    if any(a - CORTE_TOL_S <= t <= b + CORTE_TOL_S for a, b in silencios):
+    if any(a <= t <= b for a, b in silencios):
         return True
     return nivel_min(t) <= SILENCIO_DB
