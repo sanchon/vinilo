@@ -38,8 +38,13 @@ PASO_S = 0.5              # cada cuánto se mira si pi sigue vivo
 ATASCO_S = PI_MAX_S + 120  # sin una vuelta del bucle en este tiempo, no hay latido
 RESULTADO_MAX = 3000      # caracteres de cada resultado de herramienta en revision.md
 MARCAS = ("decision.json", "error.txt", "guardado")
+MODELO = "deepseek/deepseek-v4-pro:max"   # razonamiento fijo: el de la prueba real (17/17)
+COMPROBAR_S = 300.0       # con las herramientas rotas, cada cuánto se vuelven a mirar
+# Las herramientas de extension.ts que corren en la imagen del grabador.
+HERRAMIENTAS_IMAGEN = {"niveles", "silencios", "coleccion", "discogs", "musicbrainz", "shazam"}
 
 _ultima_vuelta = time.monotonic()
+_salud: dict = {"averia": None, "cuando": 0.0}   # averia: motivo si las herramientas no sirven
 
 
 def log(texto: str) -> None:
@@ -131,10 +136,18 @@ def extraer_decision(texto: str) -> dict | None:
 
 # --- Una revisión -----------------------------------------------------------
 
+def _modelo() -> str:
+    return os.environ.get("VINILO_REVISOR_MODELO") or MODELO
+
+
 def _orden(carpeta: Path) -> list[str]:
+    # Sin CLAUDE.md/AGENTS.md (pi los busca subiendo desde el cwd y daría con
+    # el del homelab: «confirmar con Hugo» contradice «decide solo»), sin
+    # skills, prompt templates ni ficheros .pi/ del proyecto.
     return ["pi", "-p", "--mode", "json", "--no-session", "--no-builtin-tools",
-            "--no-extensions", "--no-mcp", "-e", str(DIR / "extension.ts"),
-            "--model", os.environ.get("VINILO_REVISOR_MODELO", "deepseek/deepseek-v4-pro"),
+            "--no-extensions", "--no-mcp", "--no-context-files", "--no-skills",
+            "--no-prompt-templates", "--no-approve", "-e", str(DIR / "extension.ts"),
+            "--model", _modelo(),
             "--append-system-prompt", str(DIR / "prompt.md"), str(carpeta)]
 
 
@@ -222,11 +235,13 @@ def _cita(texto: str, maximo: int | None = RESULTADO_MAX) -> str:
     return "\n".join("> " + l for l in texto.splitlines()) or "> (vacío)"
 
 
-def _eventos(lineas: list[str]) -> tuple[list[str], str | None, str | None, float]:
+def _eventos(lineas: list[str]) -> tuple[list[str], str | None, str | None, float,
+                                          list[tuple[str, str]]]:
     """Del stream JSON de pi: las secciones de `revision.md`, el texto final
     (el del último mensaje del asistente con texto), el último error del
-    proveedor y el coste en dólares."""
-    md, final, error, coste = [], None, None, 0.0
+    proveedor, el coste en dólares y los resultados de las herramientas de la
+    imagen (nombre, texto)."""
+    md, final, error, coste, herramientas = [], None, None, 0.0, []
     for linea in lineas:
         try:
             ev = json.loads(linea)
@@ -258,8 +273,22 @@ def _eventos(lineas: list[str]) -> tuple[list[str], str | None, str | None, floa
             if textos:
                 final = "\n\n".join(textos)
         elif rol == "toolResult":
-            md.append(_cita(_texto_contenido(msg.get("content"))))
-    return md, final, error, coste
+            texto = _texto_contenido(msg.get("content"))
+            md.append(_cita(texto))
+            if msg.get("toolName") in HERRAMIENTAS_IMAGEN:
+                herramientas.append((str(msg["toolName"]), texto))
+    return md, final, error, coste, herramientas
+
+
+def _rotas(herramientas: list[tuple[str, str]]) -> str | None:
+    """Si pi llamó a herramientas de la imagen y todas dieron error, el motivo
+    (pi habrá decidido a ciegas: imagen sin `grabar.herramientas`, sin token…)."""
+    if not herramientas or not all(t.lstrip().startswith("ERROR:") for _, t in herramientas):
+        return None
+    distintos = dict.fromkeys(f"{n}: {(t.strip().splitlines() or [''])[0][:150]}"
+                              for n, t in herramientas)
+    return (f"herramientas rotas: las {len(herramientas)} llamadas a las herramientas de la "
+            "imagen dieron error (" + "; ".join(list(distintos)[:3]) + ")")
 
 
 def revisar(carpeta: Path, ejecutar=subprocess.Popen, reloj=time.monotonic,
@@ -308,20 +337,23 @@ def revisar(carpeta: Path, ejecutar=subprocess.Popen, reloj=time.monotonic,
     for h in hilos:
         h.join(timeout=10)
 
-    md, final, error_pi, coste = _eventos(list(salida))
+    md, final, error_pi, coste, herramientas = _eventos(list(salida))
+    rotas = _rotas(herramientas)
     decision = extraer_decision(final) if final and not corte and proc.returncode == 0 else None
     if corte:
         resultado = corte
     elif proc.returncode != 0:
         cola = [l.strip() for l in err if l.strip()][-5:]
         resultado = f"pi salió con código {proc.returncode}: " + " | ".join(cola)
+    elif rotas:
+        resultado = rotas
     elif decision is None:
         resultado = "pi no devolvió una decisión" + (f" ({error_pi})" if error_pi else "")
     else:
         resultado = "ok"
     segundos = (datetime.now() - inicio).total_seconds()
     cabecera = [f"# Revisión de la toma {carpeta.name}", "",
-                f"- Modelo: {os.environ.get('VINILO_REVISOR_MODELO', 'deepseek/deepseek-v4-pro')}",
+                f"- Modelo: {_modelo()}",
                 f"- Empezó: {inicio.isoformat(timespec='seconds')} · duró {segundos:.0f} s"
                 f" · coste {coste:.4f} $",
                 f"- Resultado: {resultado}", ""]
@@ -385,11 +417,16 @@ def latir(ruta: Path) -> None:
     os.replace(tmp, ruta)
 
 
+def _debe_latir() -> bool:
+    """Late si el bucle da vueltas (una revisión dura como mucho PI_MAX_S) y
+    las herramientas sirven: si no, Monit avisa."""
+    return _salud["averia"] is None and time.monotonic() - _ultima_vuelta < ATASCO_S
+
+
 def _latidos(ruta: Path) -> None:
-    """Late cada 30 s mientras el bucle principal dé vueltas (una revisión
-    dura como mucho PI_MAX_S)."""
+    """Late cada 30 s mientras `_debe_latir`."""
     while True:
-        if time.monotonic() - _ultima_vuelta < ATASCO_S:
+        if _debe_latir():
             try:
                 latir(ruta)
             except OSError as e:
@@ -397,26 +434,75 @@ def _latidos(ruta: Path) -> None:
         time.sleep(LATIDO_S)
 
 
-def main() -> int:
-    global _ultima_vuelta
+def comprobar(env: Path, ejecutar=subprocess.run) -> str | None:
+    """None si las herramientas pueden funcionar; si no, el motivo: sin
+    DISCOGS_TOKEN (lo intenta leer de *env*) o una imagen que no importa
+    `grabar.herramientas` (la de antes del revisor, o docker caído)."""
+    if not os.environ.get("DISCOGS_TOKEN") and cargar_token(env) is None:
+        return f"sin DISCOGS_TOKEN en {env}"
+    imagen = os.environ.get("VINILO_REVISOR_IMAGEN", "vinilo-grabar-local")
+    orden = ["docker", "run", "--rm", "--network", "none", imagen,
+             "python", "-m", "grabar.herramientas", "--help"]
+    try:
+        r = ejecutar(orden, capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError) as e:
+        return f"no pude comprobar la imagen {imagen}: {e}"
+    if r.returncode != 0:
+        cola = [l.strip() for l in (r.stderr or "").splitlines() if l.strip()][-2:]
+        return (f"la imagen {imagen} no sirve: python -m grabar.herramientas salió con "
+                f"código {r.returncode}: " + " | ".join(cola))
+    return None
+
+
+def _revisar_salud(env: Path, comprobar_fn=comprobar, reloj=time.monotonic) -> None:
+    antes = _salud["averia"]
+    _salud["averia"], _salud["cuando"] = comprobar_fn(env), reloj()
+    if _salud["averia"] and _salud["averia"] != antes:
+        log(f"herramientas rotas: {_salud['averia']}. Sin latido (avisa Monit); los encargos "
+            f"van con error.txt; lo vuelvo a mirar cada {COMPROBAR_S / 60:.0f} min")
+    elif antes and not _salud["averia"]:
+        log("herramientas arregladas: vuelvo a revisar")
+
+
+def vuelta(raiz: Path, env: Path, comprobar_fn=comprobar, atender_fn=atender,
+           reloj=time.monotonic) -> Path | None:
+    """Una vuelta del bucle. Con las herramientas rotas, cada encargo que
+    llega sale con `error.txt` (el grabador guarda su propuesta sin esperar
+    los 15 min) y se vuelven a comprobar cada COMPROBAR_S."""
+    if _salud["averia"] is not None and reloj() - _salud["cuando"] >= COMPROBAR_S:
+        _revisar_salud(env, comprobar_fn, reloj)
+    if _salud["averia"] is not None:
+        for carpeta in pendientes(raiz):
+            _error(carpeta, f"herramientas rotas: {_salud['averia']}")
+        return None
+    return atender_fn(raiz)
+
+
+def arrancar(comprobar_fn=comprobar, reloj=time.monotonic) -> tuple[Path, Path, Path]:
+    """Lo de antes del bucle: la caché (antes de cualquier docker run: si la
+    crea docker, sería de root) y la comprobación de las herramientas."""
     env = Path(os.environ.get("VINILO_REVISOR_ENV", str(Path.home() / "microserver" / ".env")))
     raiz = Path(os.environ.get("VINILO_REVISOR_RAIZ", "/srv/vinilos/.revision"))
     latido = Path(os.environ.get("VINILO_REVISOR_LATIDO",
                                  "/opt/dockerapps/vinilo-grabar/revisor-latido"))
     cache = Path(os.environ.setdefault("VINILO_REVISOR_CACHE", "/opt/dockerapps/vinilo-grabar/cache"))
-    if not os.environ.get("DISCOGS_TOKEN") and cargar_token(env) is None:
-        log(f"aviso: sin DISCOGS_TOKEN en {env}: las herramientas de Discogs fallarán")
     try:
-        cache.mkdir(parents=True, exist_ok=True)     # si la crea docker, sería de root
+        cache.mkdir(parents=True, exist_ok=True)
     except OSError as e:
         log(f"aviso: no puedo crear la caché {cache}: {e!r}")
-    log(f"vinilo-revisor en marcha: encargos en {raiz}, modelo "
-        f"{os.environ.get('VINILO_REVISOR_MODELO', 'deepseek/deepseek-v4-pro')}")
+    _revisar_salud(env, comprobar_fn, reloj)
+    log(f"vinilo-revisor en marcha: encargos en {raiz}, modelo {_modelo()}")
+    return env, raiz, latido
+
+
+def main() -> int:
+    global _ultima_vuelta
+    env, raiz, latido = arrancar()
     threading.Thread(target=_latidos, args=(latido,), daemon=True).start()
     while True:
         _ultima_vuelta = time.monotonic()
         try:
-            hecho = atender(raiz)
+            hecho = vuelta(raiz, env)
         except Exception as e:  # noqa: BLE001 - el bucle no se para
             log(f"error en el bucle: {e!r}")
             hecho = None

@@ -391,3 +391,147 @@ def test_al_matar_a_pi_se_quitan_sus_contenedores(tmp_path, monkeypatch):
     marcas = iter([0.0] + [1000.0] * 100)
     revisor.revisar(c, ejecutar=ejecutar_falso, reloj=lambda: next(marcas))
     assert quitados == [f"vinilo-herr-{c.name}-"]
+
+
+# --- Revisión final: configuración fija de pi (hallazgos 3 y 4) ------------
+
+def test_pi_sin_contexto_del_homelab(tmp_path):
+    # Ni CLAUDE.md/AGENTS.md (pi sube desde el cwd y encontraría el del
+    # homelab), ni skills, ni prompt templates, ni ficheros del proyecto.
+    c = encargo(tmp_path / "rev")
+    guion(tmp_path, mensajes=[json.dumps(DECISION)])
+    revisor.revisar(c, ejecutar=ejecutar_falso)
+    argv = registro(tmp_path)[0]["argv"]
+    for bandera in ("--no-context-files", "--no-skills", "--no-prompt-templates", "--no-approve"):
+        assert bandera in argv
+
+
+def test_razonamiento_max_por_defecto(tmp_path, monkeypatch):
+    # El 17/17 de probar-madonna usó «max» de ~/.pi/agent/settings.json, que
+    # comparte la pasarela: el revisor lo fija.
+    monkeypatch.delenv("VINILO_REVISOR_MODELO")
+    c = encargo(tmp_path / "rev")
+    guion(tmp_path, mensajes=[json.dumps(DECISION)])
+    revisor.revisar(c, ejecutar=ejecutar_falso)
+    argv = registro(tmp_path)[0]["argv"]
+    assert argv[argv.index("--model") + 1] == "deepseek/deepseek-v4-pro:max"
+    assert "deepseek/deepseek-v4-pro:max" in (c / "revision.md").read_text()
+
+
+def test_la_unidad_fija_el_modelo_con_razonamiento():
+    unidad = (revisor.DIR / "vinilo-revisor.service").read_text()
+    assert "Environment=VINILO_REVISOR_MODELO=deepseek/deepseek-v4-pro:max\n" in unidad
+
+
+# --- Revisión final: herramientas rotas (hallazgo 2) -----------------------
+
+@pytest.fixture(autouse=True)
+def salud_limpia(monkeypatch):
+    monkeypatch.setattr(revisor, "_salud", {"averia": None, "cuando": 0.0})
+
+
+class Docker:
+    """`subprocess.run` de mentira para la comprobación de la imagen."""
+
+    def __init__(self, codigo=0, stderr=""):
+        self.codigo, self.stderr, self.ordenes = codigo, stderr, []
+
+    def __call__(self, orden, **kw):
+        self.ordenes.append(orden)
+        return subprocess.CompletedProcess(orden, self.codigo, "uso: grabar.herramientas", self.stderr)
+
+
+def test_comprobar_imagen_buena(tmp_path, monkeypatch):
+    monkeypatch.setenv("VINILO_REVISOR_IMAGEN", "imagen-x")
+    docker = Docker()
+    assert revisor.comprobar(tmp_path / ".env", docker) is None
+    orden = docker.ordenes[0]
+    assert orden[:2] == ["docker", "run"] and "imagen-x" in orden
+    assert orden[orden.index("imagen-x") + 1:] == ["python", "-m", "grabar.herramientas", "--help"]
+    assert not any(TOKEN in a for a in orden)
+
+
+def test_comprobar_imagen_sin_herramientas(tmp_path):
+    docker = Docker(1, "Traceback…\n/usr/local/bin/python: No module named grabar.herramientas\n")
+    motivo = revisor.comprobar(tmp_path / ".env", docker)
+    assert motivo and "No module named grabar.herramientas" in motivo
+
+
+def test_comprobar_sin_token(tmp_path, monkeypatch):
+    monkeypatch.delenv("DISCOGS_TOKEN")
+    docker = Docker()
+    motivo = revisor.comprobar(tmp_path / "no-existe", docker)
+    assert motivo and "DISCOGS_TOKEN" in motivo
+
+
+def test_comprobar_lee_el_token_del_env(tmp_path, monkeypatch):
+    monkeypatch.delenv("DISCOGS_TOKEN")
+    env = tmp_path / ".env"
+    env.write_text(f"DISCOGS_TOKEN={TOKEN}\n")
+    assert revisor.comprobar(env, Docker()) is None
+    assert os.environ["DISCOGS_TOKEN"] == TOKEN
+
+
+def test_con_herramientas_rotas_no_hay_latido_y_los_encargos_fallan(tmp_path):
+    raiz = tmp_path / "rev"
+    c = encargo(raiz)
+    reloj = [1000.0]
+    motivos = ["la imagen vinilo-grabar-local no tiene las herramientas"]
+    revisor._revisar_salud(tmp_path / ".env", lambda env: motivos[0], lambda: reloj[0])
+    assert not revisor._debe_latir()
+    llamadas = []
+    assert revisor.vuelta(raiz, tmp_path / ".env", lambda env: motivos[0], llamadas.append,
+                          lambda: reloj[0]) is None
+    assert llamadas == []
+    assert (c / "error.txt").read_text().startswith("herramientas rotas: la imagen")
+    # Se vuelve a mirar cada COMPROBAR_S: tras reconstruir la imagen, se recupera solo.
+    motivos[0] = None
+    c2 = encargo(raiz, "1796724290898")
+    reloj[0] += revisor.COMPROBAR_S - 1
+    revisor.vuelta(raiz, tmp_path / ".env", lambda env: motivos[0], llamadas.append, lambda: reloj[0])
+    assert (c2 / "error.txt").exists() and llamadas == []
+    c3 = encargo(raiz, "1796724390898")
+    reloj[0] += 2
+    revisor.vuelta(raiz, tmp_path / ".env", lambda env: motivos[0], llamadas.append, lambda: reloj[0])
+    assert llamadas == [raiz] and revisor._debe_latir()
+    assert not (c3 / "error.txt").exists()
+
+
+def test_arrancar_crea_la_cache_antes_de_comprobar(tmp_path, monkeypatch):
+    cache = tmp_path / "datos" / "cache"
+    monkeypatch.setenv("VINILO_REVISOR_CACHE", str(cache))
+    monkeypatch.setenv("VINILO_REVISOR_ENV", str(tmp_path / ".env"))
+    vista = []
+
+    def comprobar(env):
+        vista.append(cache.is_dir())
+        return None
+    revisor.arrancar(comprobar)
+    assert vista == [True] and revisor._debe_latir()
+
+
+def _con_herramientas(tmp_path, resultados):
+    c = encargo(tmp_path / "rev")
+    llamadas = [{"name": n, "arguments": {}} for n, _ in resultados]
+    guion(tmp_path, mensajes=[{"texto": "Miro", "herramientas": [{"name": "leer_encargo"}] + llamadas,
+                               "resultados": [{"name": "leer_encargo", "texto": "Toma …"}]
+                               + [{"name": n, "texto": t} for n, t in resultados]},
+                              json.dumps(DECISION)])
+    revisor.revisar(c, ejecutar=ejecutar_falso)
+    return c
+
+
+def test_todas_las_herramientas_de_la_imagen_con_error(tmp_path):
+    c = _con_herramientas(tmp_path, [
+        ("silencios", "ERROR: falló (código 1): No module named grabar.herramientas"),
+        ("discogs", f"ERROR: Discogs sin token {TOKEN}")])
+    assert not (c / "decision.json").exists()
+    error = (c / "error.txt").read_text()
+    assert error.startswith("herramientas rotas:") and "No module named" in error
+    assert TOKEN not in error
+
+
+def test_alguna_herramienta_bien_vale_la_decision(tmp_path):
+    c = _con_herramientas(tmp_path, [("silencios", "ERROR: la herramienta tardó demasiado"),
+                                     ("niveles", "718.0 -60.1")])
+    assert decision(c) == DECISION and not (c / "error.txt").exists()

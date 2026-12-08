@@ -11,7 +11,9 @@ Type=simple
 WorkingDirectory=%h/microserver/vinilo/revisor
 # systemd no lee ~/.zshrc: el PATH de pi (~/.npm-global/bin) se fija aquí.
 Environment=PATH=%h/.npm-global/bin:/usr/local/bin:/usr/bin:/bin
-Environment=VINILO_REVISOR_MODELO=deepseek/deepseek-v4-pro
+# Modelo y razonamiento (:max) fijos: la configuración de la prueba real, sin
+# depender de ~/.pi/agent/settings.json (lo comparte la pasarela).
+Environment=VINILO_REVISOR_MODELO=deepseek/deepseek-v4-pro:max
 # DISCOGS_TOKEN lo lee revisor.py de ~/microserver/.env (solo esa línea).
 ExecStart=/usr/bin/python3 -I %h/microserver/vinilo/revisor/revisor.py
 Restart=always

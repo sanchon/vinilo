@@ -27,7 +27,7 @@ DIR=$(cd "$(dirname "$0")" && pwd)
 PRUEBA=/srv/vinilos/.pruebas/2026-12-08-immaculate-collection
 TOMA=1796724190898
 IMAGEN=${VINILO_REVISOR_IMAGEN:-vinilo-grabar-test}
-export VINILO_REVISOR_MODELO=${VINILO_REVISOR_MODELO:-deepseek/deepseek-v4-pro}
+export VINILO_REVISOR_MODELO=${VINILO_REVISOR_MODELO:-deepseek/deepseek-v4-pro:max}
 
 mkdir -p /tmp/claude-1000
 TMP=$(mktemp -d /tmp/claude-1000/vinilo-madonna.XXXXXX)
