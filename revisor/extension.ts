@@ -95,10 +95,13 @@ export function renderizar(e: any): string {
 	if (!prop.length) l.push("  (vacía: el algoritmo no encontró el disco en MusicBrainz)");
 	l.push("");
 	const rec = e.reconocidas || [];
-	l.push(`Lo que oyó el reconocedor (${rec.length} líneas; t = segundo de la toma; offset = segundo de la canción en ese momento):`);
+	l.push(
+		`Lo que oyó el reconocedor (${rec.length} líneas; t = segundo de la toma; offset = segundo de la canción en ese momento; ` +
+			"álbum y rgid = el disco que el reconocedor dedujo, que puede ser otro con la misma canción, p. ej. un recopilatorio anterior):",
+	);
 	for (const r of rec) {
 		const off = typeof r.offset === "number" ? `, offset ${r.offset.toFixed(1)} s` : "";
-		l.push(`  ${seg(r.t)}: ${r.artista ?? "?"} — ${r.cancion ?? "?"} [álbum: ${r.album ?? "?"}${r.musicbrainz ? `, recording ${r.musicbrainz}` : ""}]${off}`);
+		l.push(`  ${seg(r.t)}: ${r.artista ?? "?"} — ${r.cancion ?? "?"} [álbum: ${r.album ?? "?"}${r.musicbrainz ? `, rgid ${r.musicbrainz}` : ""}]${off}`);
 	}
 	l.push("");
 	const sil = e.silencios || [];
@@ -108,6 +111,8 @@ export function renderizar(e: any): string {
 }
 
 export default function (pi: ExtensionAPI) {
+	let llamadas = 0;
+
 	async function herramienta(args: string[], signal?: AbortSignal) {
 		let dir: string;
 		try {
@@ -120,13 +125,17 @@ export default function (pi: ExtensionAPI) {
 		} catch {
 			/* docker dará el error si no hay caché */
 		}
+		// Nombre por llamada: si se corta (plazo o pi muerto), se quita con docker rm -f.
+		// revisor.py quita los que queden con el prefijo vinilo-herr-<toma>-.
+		const nombre = `vinilo-herr-${path.basename(dir)}-${process.pid}-${++llamadas}`;
 		const docker = [
-			"run", "--rm", "--user", "1000:1000", "--network", "microserver_default",
+			"run", "--rm", "--name", nombre, "--user", "1000:1000", "--network", "microserver_default",
 			"-e", "DISCOGS_TOKEN", "-e", `VINILO_GRABAR_RAIZ_HOST=${BIBLIOTECA}`,
 			"-v", `${BIBLIOTECA}:/vinilos:ro`, "-v", `${dir}:${dir}`, "-v", `${CACHE}:/cache`,
 			IMAGEN, "python", "-m", "grabar.herramientas", args[0], "--encargo", dir, ...args.slice(1),
 		];
 		const r = await pi.exec("docker", docker, { signal, timeout: 180_000 });
+		if (r.killed || signal?.aborted) await pi.exec("docker", ["rm", "-f", nombre], { timeout: 30_000 }).catch(() => {});
 		let salida = (r.stdout || "").trim();
 		if (!salida) {
 			const err = (r.stderr || "").trim().split("\n").slice(-3).join(" | ");
@@ -160,7 +169,8 @@ export default function (pi: ExtensionAPI) {
 		label: "Niveles",
 		description:
 			"Nivel medio en dB por ventanas entre dos segundos de la toma (máximo 600 ventanas). Sirve para ver " +
-			"dónde baja la música: entradas y finales suaves, pausas cortas, si un corte cae en silencio (≤ -42 dB).",
+			"dónde baja la música (entradas y finales suaves, pausas cortas) y para confirmar un corte en t que no cae en " +
+			"un silencio del encargo: desde t-1, hasta t+1, ventana 0.1, y algún valor tiene que ser ≤ -42 dB.",
 		parameters: Type.Object({
 			desde: num("segundo de la toma donde empieza"),
 			hasta: num("segundo de la toma donde acaba"),
@@ -177,8 +187,9 @@ export default function (pi: ExtensionAPI) {
 		name: "silencios",
 		label: "Silencios",
 		description:
-			"Tramos de al menos 1 s con el nivel por debajo de un umbral en dB (p. ej. -42, o -35 para pausas " +
-			"con ruido de surco), en toda la toma o entre dos segundos.",
+			"Tramos de al menos 1 s con el nivel por debajo de un umbral en dB, en toda la toma o entre dos segundos. " +
+			"Con un umbral distinto de -42 solo sirve para encontrar candidatos: un corte vale si cae dentro de un " +
+			"silencio del encargo o si `niveles` de t-1 a t+1 con ventana 0.1 da algún valor ≤ -42 dB.",
 		parameters: Type.Object({
 			umbral: num("umbral en dB, negativo (p. ej. -42)"),
 			desde: Type.Optional(num("segundo de la toma donde empezar")),

@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -24,10 +25,10 @@ def entorno(monkeypatch):
     monkeypatch.setenv("VINILO_REVISOR_MODELO", "deepseek/deepseek-v4-pro")
 
 
-def encargo(raiz: Path, nombre: str = "1796724190898") -> Path:
+def encargo(raiz: Path, nombre: str = "1796724190898", **campos) -> Path:
     carpeta = raiz / nombre
     carpeta.mkdir(parents=True)
-    (carpeta / "encargo.json").write_text(json.dumps({"version": 1, "toma": nombre}))
+    (carpeta / "encargo.json").write_text(json.dumps({"version": 1, "toma": nombre, **campos}))
     return carpeta
 
 
@@ -331,3 +332,62 @@ def test_del_stdout_solo_se_guardan_los_message_end():
     assert revisor._interesa('{"type": "message_end", "message": {}}\n')
     assert not revisor._interesa('{"type":"message_update","usage":{}, "x": "message_end"}\n')
     assert not revisor._interesa("no soy JSON\n")
+    assert revisor._interesa('{"message": {"role": "assistant"}, "type": "message_end"}\n')
+    assert not revisor._interesa('{"message": {"text": "message_end"}, "type": "message_update"}\n')
+    assert not revisor._interesa('{"type": "message_end", roto\n')
+
+
+# --- El plazo del grabador -------------------------------------------------
+
+# Toma de 11:00:00 a 11:10:00 (+01:00): el grabador espera hasta las 11:25:00.
+INICIO = "2026-12-08T11:00:00+01:00"
+CIERRE = datetime.fromisoformat(INICIO).timestamp() + 600.0
+
+
+def test_limite_lo_que_queda_del_plazo(tmp_path, monkeypatch):
+    monkeypatch.setattr(revisor, "_limpiar_contenedores", lambda nombre: None)
+    c = encargo(tmp_path / "rev", inicio=INICIO, duracion=600.0)
+    guion(tmp_path, mensajes=["Pensando…"], colgar=True)
+    marcas = iter([0.0, 100.0, 200.0, 300.0, 369.0, 371.0] + [400.0] * 100)
+    # Cerrada hace 500 s: quedan 900 − 500 − 30 = 370 s para pi.
+    revisor.revisar(c, ejecutar=ejecutar_falso, reloj=lambda: next(marcas),
+                    ahora=lambda: CIERRE + 500)
+    error = (c / "error.txt").read_text()
+    assert error.startswith("pi no terminó a tiempo") and "370 s" in error
+    assert revisor._limite(c, lambda: CIERRE + 500) == pytest.approx(370.0)
+
+
+def test_limite_840_si_hay_tiempo_de_sobra(tmp_path):
+    c = encargo(tmp_path / "rev", inicio=INICIO, duracion=600.0)
+    assert revisor._limite(c, lambda: CIERRE + 5) == revisor.PI_MAX_S
+    assert revisor._limite(encargo(tmp_path / "rev", "1796724190899"), time.time) == revisor.PI_MAX_S
+
+
+def test_no_se_mata_antes_del_limite(tmp_path):
+    c = encargo(tmp_path / "rev", inicio=INICIO, duracion=600.0)
+    guion(tmp_path, mensajes=[json.dumps(DECISION)], pausa=1.5)
+    marcas = iter([0.0] + [369.0] * 1000)
+    revisor.revisar(c, ejecutar=ejecutar_falso, reloj=lambda: next(marcas),
+                    ahora=lambda: CIERRE + 500)
+    assert decision(c) == DECISION
+
+
+def test_sin_tiempo_no_se_lanza_pi(tmp_path):
+    c = encargo(tmp_path / "rev", inicio=INICIO, duracion=600.0)
+    lanzados = []
+    # Cerrada hace 815 s: quedan 900 − 815 − 30 = 55 s (< 60).
+    revisor.revisar(c, ejecutar=lambda *a, **k: lanzados.append(a),
+                    ahora=lambda: CIERRE + 815)
+    assert lanzados == []
+    assert (c / "error.txt").read_text().strip() == \
+        "sin tiempo: el grabador ya no espera esta revisión"
+
+
+def test_al_matar_a_pi_se_quitan_sus_contenedores(tmp_path, monkeypatch):
+    quitados = []
+    monkeypatch.setattr(revisor, "_limpiar_contenedores", quitados.append)
+    c = encargo(tmp_path / "rev")
+    guion(tmp_path, mensajes=[], colgar=True)
+    marcas = iter([0.0] + [1000.0] * 100)
+    revisor.revisar(c, ejecutar=ejecutar_falso, reloj=lambda: next(marcas))
+    assert quitados == [f"vinilo-herr-{c.name}-"]

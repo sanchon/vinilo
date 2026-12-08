@@ -28,6 +28,10 @@ from pathlib import Path
 
 DIR = Path(__file__).resolve().parent
 PI_MAX_S = 840.0          # el grabador espera 900 s; pi muere antes
+ESPERA_GRABADOR_S = 900.0  # lo que espera el grabador desde que cierra la toma
+MARGEN_S = 30.0           # para escribir la decisión antes de que se canse
+MINIMO_S = 60.0           # con menos, no merece la pena lanzar pi
+SIN_TIEMPO = "sin tiempo: el grabador ya no espera esta revisión"
 ESPERA_S = 5.0            # cada cuánto se buscan encargos
 LATIDO_S = 30.0
 PASO_S = 0.5              # cada cuánto se mira si pi sigue vivo
@@ -134,6 +138,30 @@ def _orden(carpeta: Path) -> list[str]:
             "--append-system-prompt", str(DIR / "prompt.md"), str(carpeta)]
 
 
+def _limpiar_contenedores(prefijo: str) -> None:
+    """Quita los contenedores de herramientas que pudieran seguir vivos (la
+    extensión los llama ``vinilo-herr-<toma>-<pid>-<n>``)."""
+    try:
+        ids = subprocess.run(["docker", "ps", "-aq", "--filter", f"name=^{prefijo}"],
+                             capture_output=True, text=True, timeout=20).stdout.split()
+        if ids:
+            subprocess.run(["docker", "rm", "-f", *ids], capture_output=True, timeout=30)
+    except (OSError, subprocess.SubprocessError) as e:
+        log(f"no pude quitar los contenedores {prefijo}*: {e!r}")
+
+
+def _limite(carpeta: Path, ahora=time.time) -> float:
+    """Segundos que puede durar pi: PI_MAX_S, o menos si el grabador deja de
+    esperar antes (cierre de la toma = ``inicio`` + ``duracion`` del encargo,
+    más ESPERA_GRABADOR_S, menos MARGEN_S)."""
+    try:
+        enc = json.loads((Path(carpeta) / "encargo.json").read_text(encoding="utf-8"))
+        cierre = datetime.fromisoformat(enc["inicio"]).timestamp() + float(enc["duracion"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return PI_MAX_S
+    return min(PI_MAX_S, cierre + ESPERA_GRABADOR_S - ahora() - MARGEN_S)
+
+
 def _matar(proc) -> None:
     """pi y sus hijos (los `docker run` de las herramientas) van en su propio
     grupo de procesos: se matan juntos."""
@@ -153,10 +181,13 @@ def _interesa(linea: str) -> bool:
     """Del stdout de pi solo hacen falta los `message_end`: los
     `message_update` repiten el mensaje entero a cada trozo y, en una revisión
     larga, ocuparían cientos de MB."""
-    return _MESSAGE_END.match(linea) is not None
-
-
-_MESSAGE_END = re.compile(r'\s*\{\s*"type"\s*:\s*"message_end"')
+    if "message_end" not in linea:
+        return False
+    try:
+        ev = json.loads(linea)
+    except ValueError:
+        return False
+    return isinstance(ev, dict) and ev.get("type") == "message_end"
 
 
 def _leer(flujo, destino, filtro=None) -> None:
@@ -231,10 +262,15 @@ def _eventos(lineas: list[str]) -> tuple[list[str], str | None, str | None, floa
     return md, final, error, coste
 
 
-def revisar(carpeta: Path, ejecutar=subprocess.Popen, reloj=time.monotonic) -> None:
+def revisar(carpeta: Path, ejecutar=subprocess.Popen, reloj=time.monotonic,
+            ahora=time.time) -> None:
     """Revisa el encargo de *carpeta* con pi y deja `revision.md` y
-    `decision.json` (o `error.txt`)."""
+    `decision.json` (o `error.txt`). pi dura como mucho `_limite`."""
     carpeta = Path(carpeta)
+    limite = _limite(carpeta, ahora)
+    if limite < MINIMO_S:
+        _error(carpeta, SIN_TIEMPO)
+        return
     entorno = dict(os.environ, VINILO_REVISOR_ENCARGO=str(carpeta))
     inicio = datetime.now()
     log(f"toma {carpeta.name}: revisión con pi")
@@ -259,12 +295,15 @@ def revisar(carpeta: Path, ejecutar=subprocess.Popen, reloj=time.monotonic) -> N
             break
         except subprocess.TimeoutExpired:
             pass
-        if reloj() - t0 >= PI_MAX_S:
-            corte = f"pi no terminó en {int(PI_MAX_S // 60)} min"
+        if reloj() - t0 >= limite:
+            corte = (f"pi no terminó en {int(PI_MAX_S // 60)} min" if limite >= PI_MAX_S else
+                     f"pi no terminó a tiempo ({limite:.0f} s, lo que quedaba de la espera "
+                     "del grabador)")
         elif (carpeta / "guardado").exists():
             corte = "el grabador ya guardó la toma (se cansó de esperar): corto la revisión"
         if corte:
             _matar(proc)
+            _limpiar_contenedores(f"vinilo-herr-{carpeta.name}-")
             break
     for h in hilos:
         h.join(timeout=10)
