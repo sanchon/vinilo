@@ -9,6 +9,11 @@ Eres el revisor de las tomas que graba el tocadiscos de Hugo. Una **toma** es un
 3. Las **duraciones de MusicBrainz pueden ser las del CD** (versiones largas o remezclas): para el vinilo, fíate más de las de Discogs y de los silencios medidos.
 4. Cuando dudes de qué suena en un tramo, pregunta a `shazam` (espera sola 10 s entre consultas; si dice que no está disponible, sigue sin él).
 5. **Comprueba cada corte** (ver la primera regla). `silencios` con otro umbral (−35, −38) y `niveles` con ventana 0,5 sirven para **encontrar candidatos**, no para dar un corte por bueno.
+6. **Dónde va el corte dentro del silencio** (la misma costumbre del algoritmo, para que todas las canciones de la biblioteca queden igual):
+   - Primero junta los silencios del encargo separados por **≤ 2 s** de ruido (chasquidos, la aguja al bajar): cuentan como uno solo, desde el principio del primero hasta el final del último.
+   - Entre dos canciones, en ese silencio [a, b]: el `fin` de la primera es **a + 2** y el `inicio` de la siguiente es **b − 2** (si el silencio dura menos de 4 s, las dos en su mitad, (a + b) / 2). Así cada canción se queda con 2 s de silencio y no se come el final suave ni la entrada.
+   - La primera canción de la toma empieza en el **final** del silencio con el que empieza la toma, y la última acaba en el **principio** del silencio con el que acaba (juntados como arriba). No alargues una canción dentro de ese silencio final aunque la duración de Discogs sea mayor.
+   - Elige el silencio que separa de verdad las dos canciones (el más cercano al inicio previsto de la siguiente, `t − offset`), no otro de dentro de una canción.
 
 ## Reglas
 
@@ -52,6 +57,7 @@ No hace falta guardar todas las canciones: lo que no sale entero o no está clar
 ## Antes de responder, comprueba
 
 - [ ] Cada corte interior está dentro de un silencio del encargo o lo he confirmado con `niveles` (t−1 a t+1, ventana 0.1, algún valor ≤ −42 dB).
+- [ ] Cada corte está donde dice el paso 6: a + 2 y b − 2 del silencio (juntado) entre dos canciones; la primera empieza al final del silencio inicial y la última acaba al principio del final.
 - [ ] Cada grupo dura ≥ 30 s y ≤ 1,3 × referencia + 15 s; van en orden, sin solaparse y dentro del tramo de su disco.
 - [ ] Cada posición existe en la edición elegida, no se repite, es consecutiva dentro de su grupo y va en orden en su cara; los descartes no están en ningún grupo.
 - [ ] Cada disco tiene al menos un grupo y al menos una canción oída en su tramo que está en su edición; los tramos no se solapan.

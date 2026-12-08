@@ -1,6 +1,6 @@
 # vinilo-revisor — pi revisa cada toma antes de guardarla
 
-Cuando `vinilo-grabar` cierra una toma con canciones reconocidas, no guarda enseguida: deja un **encargo** en `/srv/vinilos/.revision/<toma>/encargo.json` con su propuesta (disco, edición, grupos y cortes). Este servicio lo ve, lanza **pi** (DeepSeek por DeepInfra, modelo `deepseek/deepseek-v4-pro`) con unas herramientas de solo lectura, y escribe la decisión. El grabador la valida (`vinilo/grabar/grabar/revision.py`) y guarda; si no llega en 15 min o no es válida, guarda su propia propuesta. Diseño: [`docs/superpowers/specs/2026-12-08-vinilo-revisor-design.md`](../../docs/superpowers/specs/2026-12-08-vinilo-revisor-design.md). Grabador: [`../grabar/README.md`](../grabar/README.md).
+Cuando `vinilo-grabar` cierra una toma con canciones reconocidas, no guarda enseguida: deja un **encargo** en `/srv/vinilos/.revision/<toma>/encargo.json` con su propuesta (disco, edición, grupos y cortes). Este servicio lo ve, lanza **pi** (modelo `deepseek/deepseek-v4-pro`: proveedor `deepseek` de pi, la API de DeepSeek) con unas herramientas de solo lectura, y escribe la decisión. El grabador la valida (`vinilo/grabar/grabar/revision.py`) y guarda; si no llega en 15 min o no es válida, guarda su propia propuesta. Diseño: [`docs/superpowers/specs/2026-12-08-vinilo-revisor-design.md`](../../docs/superpowers/specs/2026-12-08-vinilo-revisor-design.md). Grabador: [`../grabar/README.md`](../grabar/README.md).
 
 ## Piezas
 
@@ -53,6 +53,21 @@ VINILO_REVISOR_RAIZ=<raíz> VINILO_REVISOR_ENCARGO=<raíz>/<toma> VINILO_REVISOR
 ```
 
 Con la toma de *The Immaculate Collection* (`/srv/vinilos/.pruebas/2026-12-08-immaculate-collection/`) responde 40.
+
+## Prueba real: *The Immaculate Collection*
+
+`probar-madonna.sh [--antigua]` lanza **pi de verdad** (unos 0,2–0,3 $ y 4–7 min) sobre la toma de prueba de `/srv/vinilos/.pruebas/2026-12-08-immaculate-collection/` y sale con 0 solo si la decisión **pasa la validación del grabador** (`Grabador._validar`, con los niveles del FLAC) **y** sus cortes cuadran con `esperado.json` (17 pistas, los dos bordes a ≤ 1 s, nada más; `comparar.py`). Arma el encargo en `/tmp/claude-1000/vinilo-madonna.*` con la propuesta de `Grabador._proponer` y una raíz de biblioteca vacía (ningún álbum guardado), o con `--antigua` la de `propuesta-antigua.json`: la del código de `c2964fd^` (11 grupos guardables, la cara A perdida y un «Into the Groove» de 11:42), para medir a pi y no al algoritmo. La mitad «grabador» (`prueba_madonna.py`) corre en `vinilo-grabar-test` con el código del repo; las herramientas, en `VINILO_REVISOR_IMAGEN` (por defecto `vinilo-grabar-test`). `VINILO_REVISOR_MODELO` admite `:medium` para el razonamiento.
+
+Intentos (2026-12-08; modelo `deepseek/deepseek-v4-pro`, razonamiento por defecto de pi, `max` en `~/.pi/agent/settings.json`):
+
+| # | Propuesta | Prompt | Resultado | Coste |
+|---|---|---|---|---|
+| 1 | antigua | el de la Tarea 6 | validada; 17/17 posiciones bien, pero solo 2 con los bordes a ≤ 1 s: cortaba en el borde del silencio (fin = principio del silencio, inicio = su final), C1 y B4 en otro silencio y D5 10 s dentro del silencio final | 0,31 $ |
+| 2 | antigua | + paso 6 «Dónde va el corte dentro del silencio» (la costumbre de `cortes.py`: silencios a ≤ 2 s juntados, a + 2 y b − 2) | **validada, 17/17 a 0,0 s** | 0,18 $ |
+| 3 | actual | el del intento 2 | **validada, 17/17 a 0,0 s** (guarda Borderline e Into the Groove, que el algoritmo descartaba por las duraciones del CD) | 0,12 $ |
+| 4 | antigua | el del intento 2 (repetición) | **validada, 17/17 a 0,0 s** | 0,10 $ |
+
+Configuración que pasa: `deepseek/deepseek-v4-pro`, razonamiento por defecto, `prompt.md` con el paso 6. No hizo falta `:medium` ni otro modelo. pi resolvió en todos los intentos lo difícil (la cara A atribuida a otros discos, B1–B3 sin reconocer, que confirmó con `shazam`, y las duraciones de Discogs frente a las del CD); lo único que hubo que enseñarle fue dónde poner el corte dentro del silencio.
 
 ## Instalar
 
