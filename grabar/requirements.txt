@@ -1,1 +1,3 @@
 mutagen==1.47.0
+shazamio==0.9.0
+shazamio_core==2.0.0
