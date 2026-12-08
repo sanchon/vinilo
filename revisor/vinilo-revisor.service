@@ -1,0 +1,23 @@
+# Servicio systemd DE USUARIO (hugo tiene linger: arranca con srv3 sin sesión
+# abierta). Revisa con pi las tomas que cierra vinilo-grabar
+# (vinilo/revisor/README.md). Se instala con un enlace en
+# ~/.config/systemd/user/ (Tarea 9 del plan, con el ok de Hugo).
+[Unit]
+Description=Revisor de las tomas del tocadiscos (pi)
+After=network-online.target docker.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/microserver/vinilo/revisor
+# systemd no lee ~/.zshrc: el PATH de pi (~/.npm-global/bin) se fija aquí.
+Environment=PATH=%h/.npm-global/bin:/usr/local/bin:/usr/bin:/bin
+Environment=VINILO_REVISOR_MODELO=deepseek/deepseek-v4-pro
+# DISCOGS_TOKEN lo lee revisor.py de ~/microserver/.env (solo esa línea).
+ExecStart=/usr/bin/python3 -I %h/microserver/vinilo/revisor/revisor.py
+Restart=always
+RestartSec=10
+# Al parar, también pi y los docker run de sus herramientas.
+KillMode=control-group
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,58 @@
+# vinilo-revisor — pi revisa cada toma antes de guardarla
+
+Cuando `vinilo-grabar` cierra una toma con canciones reconocidas, no guarda enseguida: deja un **encargo** en `/srv/vinilos/.revision/<toma>/encargo.json` con su propuesta (disco, edición, grupos y cortes). Este servicio lo ve, lanza **pi** (DeepSeek por DeepInfra, modelo `deepseek/deepseek-v4-pro`) con unas herramientas de solo lectura, y escribe la decisión. El grabador la valida (`vinilo/grabar/grabar/revision.py`) y guarda; si no llega en 15 min o no es válida, guarda su propia propuesta. Diseño: [`docs/superpowers/specs/2026-12-08-vinilo-revisor-design.md`](../../docs/superpowers/specs/2026-12-08-vinilo-revisor-design.md). Grabador: [`../grabar/README.md`](../grabar/README.md).
+
+## Piezas
+
+| Pieza | Qué hace |
+|---|---|
+| `revisor.py` | Bucle del servicio (solo biblioteca estándar, `python3 -I` del host). Cada 5 s busca el encargo pendiente más antiguo y lo revisa; uno a la vez |
+| `extension.ts` | Herramientas de pi: `leer_encargo` y una por orden de `python -m grabar.herramientas` (`niveles`, `silencios`, `coleccion`, `discogs`, `musicbrainz`, `shazam`), cada una en un `docker run` de la imagen del grabador. Ninguna escribe |
+| `prompt.md` | El trabajo de pi, las reglas que comprueba el grabador, qué hacer ante la duda y el formato de `decision.json` |
+| `vinilo-revisor.service` | Unidad systemd de usuario (hugo tiene linger) |
+
+## Cómo revisa
+
+- **Pendiente** = carpeta con `encargo.json` y sin `decision.json`, `error.txt` ni `guardado`. Se atienden por orden de toma (su nombre es la hora en ms). Mientras dura, la carpeta lleva `en-curso` (pid y hora).
+- Lanza `pi -p --mode json --no-session --no-builtin-tools --no-extensions --no-mcp -e extension.ts --model $VINILO_REVISOR_MODELO --append-system-prompt prompt.md <carpeta>`, con `VINILO_REVISOR_ENCARGO=<carpeta>` en el entorno. Sin bash, sin escribir ficheros y sin MCP: solo las herramientas de la extensión, que se niegan a usar otra carpeta que no sea una subcarpeta directa de `/srv/vinilos/.revision` con su `encargo.json`.
+- pi y sus `docker run` van en su propio grupo de procesos: a los **840 s** (el grabador espera 900) se matan juntos, y también si el grabador ya ha guardado la toma (`guardado`) porque se cansó de esperar.
+- Al acabar escribe `revision.md` (lo que pensó y dijo pi, cada llamada a herramienta con su resultado, la duración y el coste en dólares) y después `decision.json`: el **último objeto JSON con la clave `discos`** del texto final de pi (vale con texto alrededor o entre ```` ```json ````). Los dos se escriben de golpe (temporal + `os.replace`), así el grabador nunca lee uno a medias.
+- Sin decisión, `error.txt` con el motivo en una línea: «pi no devolvió una decisión» (con el error del proveedor si lo hubo), «pi salió con código N: …» (últimas líneas de su stderr), «pi no terminó en 14 min» o «no pude lanzar pi: …». El grabador guarda entonces su propuesta y lo anota como «sin revisar».
+- **Latido** cada 30 s en `/opt/dockerapps/vinilo-grabar/revisor-latido` (época en segundos), desde un hilo; deja de latir si el bucle lleva más de 840 + 120 s sin dar una vuelta.
+
+## Secretos
+
+`DISCOGS_TOKEN` lo lee `revisor.py` al arrancar de `~/microserver/.env`, **solo esa línea**, y lo deja en el entorno de pi; la extensión lo pasa a docker con `-e DISCOGS_TOKEN` (sin el valor en la línea de órdenes). Su valor se borra de `revision.md` y `error.txt`, y de `error.txt` también lo que parezca una clave tras «token», «api_key» o «Bearer». pi usa sus credenciales de `~/.pi/agent/`.
+
+## Variables
+
+| Variable | Por defecto |
+|---|---|
+| `VINILO_REVISOR_MODELO` | `deepseek/deepseek-v4-pro` (lo fija la unidad) |
+| `VINILO_REVISOR_RAIZ` | `/srv/vinilos/.revision` |
+| `VINILO_REVISOR_LATIDO` | `/opt/dockerapps/vinilo-grabar/revisor-latido` |
+| `VINILO_REVISOR_IMAGEN` | `vinilo-grabar-local` (la imagen con `grabar.herramientas`) |
+| `VINILO_REVISOR_CACHE` | `/opt/dockerapps/vinilo-grabar/cache` (Discogs; la lee también el grabador en `/datos/cache`). La crea el revisor para que no la cree docker como root |
+| `VINILO_REVISOR_ENV` | `~/microserver/.env` |
+
+## Probar
+
+Tests (el host no tiene pytest), con un pi de mentira (`tests/pi_falso.py`):
+
+```
+docker run --rm --user 1000:1000 -e PYTHONDONTWRITEBYTECODE=1 -v ~/microserver/vinilo/revisor:/r -w /r vinilo-grabar-test python -m pytest -q -p no:cacheprovider tests
+```
+
+Prueba de humo de la extensión con un encargo de prueba en `<raíz>/<toma>/encargo.json` (cuesta una llamada a pi, menos de un céntimo):
+
+```
+VINILO_REVISOR_RAIZ=<raíz> VINILO_REVISOR_ENCARGO=<raíz>/<toma> VINILO_REVISOR_IMAGEN=vinilo-grabar-test \
+  pi -p --no-session --no-builtin-tools --no-extensions --no-mcp -e vinilo/revisor/extension.ts \
+  --model deepseek/deepseek-v4-pro "Llama a la herramienta silencios con umbral -42 y dime cuántos silencios hay"
+```
+
+Con la toma de *The Immaculate Collection* (`/srv/vinilos/.pruebas/2026-12-08-immaculate-collection/`) responde 40.
+
+## Instalar
+
+Pendiente (Tarea 9 del plan, con el ok de Hugo y el plato parado): enlace de `vinilo-revisor.service` en `~/.config/systemd/user/`, `systemctl --user enable --now vinilo-revisor` y el check de Monit del latido.
