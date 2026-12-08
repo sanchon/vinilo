@@ -7,6 +7,7 @@ a la propuesta del algoritmo) con un motivo en castellano que nombra la
 posición o el segundo afectado.
 
 Reglas de ``validar``:
+- en el tramo de cada disco suena (según el reconocedor) alguna canción de su edición;
 - cada disco tiene edición de MusicBrainz y el release_id que manda es el del
   álbum ya guardado (si existe) o uno de las ediciones de su rgid; sin
   edición en vinilo en MusicBrainz (``rgid`` nulo) vale un disco de la
@@ -31,7 +32,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import cortes
-from .caras import Cara, _letra, _pistas_en_vinilo
+from .caras import Cara, _letra, _pistas_en_vinilo, clave
 
 GRUPO_MIN_S = 30.0      # ningún grupo dura menos
 CORTE_TOL_S = 1.0       # un corte vale a ≤1 s de un silencio
@@ -113,8 +114,8 @@ def _num(x) -> float | None:
 def validar(decision: dict, segmentos: list[dict], eds: dict, silencios: list, duracion: float,
             nivel_min: Callable[[float], float], albumes: dict, coleccion: set,
             oidos: set, discogs_edicion: Callable[[int], dict] | None = None,
-            album_discogs: Callable[[dict], dict | None] | None = None
-            ) -> tuple[list[dict] | None, str]:
+            album_discogs: Callable[[dict], dict | None] | None = None,
+            lineas: list[dict] | None = None) -> tuple[list[dict] | None, str]:
     """Comprueba la decisión del revisor. Devuelve los segmentos en el formato
     de `Grabador._proponer` (con `notas`) o `(None, motivo)`.
 
@@ -124,17 +125,19 @@ def validar(decision: dict, segmentos: list[dict], eds: dict, silencios: list, d
     ``discogs_release``) o None."""
     try:
         return _validar(decision, segmentos, eds, silencios, duracion, nivel_min, albumes,
-                        coleccion, oidos, discogs_edicion, album_discogs)
+                        coleccion, oidos, discogs_edicion, album_discogs, lineas or [])
     except Exception as e:  # noqa: BLE001 - la red de seguridad nunca debe romper al grabador
         return None, f"decisión mal formada: {type(e).__name__}: {e}"
 
 
 def _validar(decision, segmentos, eds, silencios, duracion, nivel_min, albumes, coleccion, oidos,
-             discogs_edicion=None, album_discogs=None):
+             discogs_edicion=None, album_discogs=None, lineas=()):
     discos = decision.get("discos") if isinstance(decision, dict) else None
     if not isinstance(discos, list):
         return None, "la decisión no trae la lista de discos"
     if not discos:
+        if segmentos:
+            return None, "pi no reconoce el disco pero el algoritmo sí: me quedo con la propuesta"
         return [], "ok"     # «no reconozco ningún disco»: decisión válida, la toma va a «Vinilo desconocido»
     resultado: list[dict] = []
     ediciones: dict[str, str] = {}
@@ -142,7 +145,7 @@ def _validar(decision, segmentos, eds, silencios, duracion, nivel_min, albumes, 
         if not isinstance(d, dict):
             return None, f"disco {n}: formato incorrecto"
         seg, motivo = _disco(n, d, segmentos, eds, silencios, duracion, nivel_min, albumes,
-                             coleccion, oidos, discogs_edicion, album_discogs)
+                             coleccion, oidos, discogs_edicion, album_discogs, lineas)
         if seg is None:
             return None, motivo
         if seg["rgid"] is not None:
@@ -182,8 +185,12 @@ def _pistas_discogs(ed: dict) -> list[dict] | str:
     return pistas
 
 
+def _t_linea(l) -> float | None:
+    return _num(l.get("_t", l.get("t"))) if isinstance(l, dict) else None
+
+
 def _disco(n, d, segmentos, eds, silencios, duracion, nivel_min, albumes, coleccion, oidos,
-           discogs_edicion=None, album_discogs=None):
+           discogs_edicion=None, album_discogs=None, lineas=()):
     rgid = d.get("rgid")
     dr = d.get("discogs_release")
     en_coleccion = isinstance(dr, int) and not isinstance(dr, bool) and dr in coleccion
@@ -240,6 +247,13 @@ def _disco(n, d, segmentos, eds, silencios, duracion, nivel_min, albumes, colecc
     if w0 is None or w1 is None or not 0 <= w0 < w1 <= duracion + 1e-6:
         return None, (f"disco {n} ({et_disco}): el tramo {d.get('inicio')}–{d.get('fin')} s no cabe "
                       f"en la toma (0–{duracion:.0f} s)")
+
+    # Lo oído tiene que cuadrar con la edición que manda: si no, pi podría
+    # poner los títulos de un disco de la colección sobre otro audio.
+    claves = {clave(p["titulo"]) for p in pistas}
+    if not any(_t_linea(l) is not None and w0 <= _t_linea(l) <= w1
+               and clave(str(l.get("cancion") or "")) in claves for l in lineas):
+        return None, f"{et_disco}: ninguna canción oída en su tramo está en esa edición"
 
     grupos_dec = d.get("grupos")
     if not isinstance(grupos_dec, list) or not grupos_dec:

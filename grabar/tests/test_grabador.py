@@ -973,7 +973,7 @@ def test_intentos_sin_poder_escribirlos(tmp_path, monkeypatch):
 DISCOGS = 555
 ED_DISCOGS = {"id": DISCOGS, "artista": "Artista D", "titulo": "Disco D", "ano": 1990,
               "pistas": [{"posicion": f"A{k}", "titulo": t, "duracion": 40.0}
-                         for k, t in enumerate(["Polo", "Mar", "Sol", "Luna"], 1)]}
+                         for k, t in enumerate(["Polo", "Sur", "Sol", "Luna"], 1)]}
 
 
 def _cache_discogs(m, coleccion=(DISCOGS,), edicion=ED_DISCOGS):
@@ -1011,10 +1011,10 @@ def test_disco_de_la_coleccion_sin_edicion_en_mb_se_guarda_con_discogs(tmp_path)
     _escribir_decision(carpeta, _decision_discogs(enc))
     m.correr()
     album = _album_discogs(m)
-    assert m.ficheros(album) == ["01 Polo.flac", "02 Mar _ Sol.flac", "04 Luna.flac"]
+    assert m.ficheros(album) == ["01 Polo.flac", "02 Sur _ Sol.flac", "04 Luna.flac"]
     assert not _album_largo(m).exists()
-    f = FLAC(str(album / "02 Mar _ Sol.flac"))
-    assert f["title"] == ["Mar / Sol"] and f["album"] == ["Disco D"] and f["albumartist"] == ["Artista D"]
+    f = FLAC(str(album / "02 Sur _ Sol.flac"))
+    assert f["title"] == ["Sur / Sol"] and f["album"] == ["Disco D"] and f["albumartist"] == ["Artista D"]
     assert f["date"] == ["1990"] and f["tracknumber"] == ["2"] and f["tracktotal"] == ["4"]
     assert f["discogs_release_id"] == [str(DISCOGS)]
     assert not [k for k in f.keys() if k.startswith("musicbrainz")]
@@ -1068,7 +1068,7 @@ EDICIONES[SIN_VINILO] = [{"id": "cd-1", "title": "Disco D", "media": [
 
 def _tramos_sin_vinilo():
     return [(5, "s", None)] + cara([cancion(t, rgid=SIN_VINILO, album="Disco D")
-                                    for t in ("Polo", "Mar", "Sol", "Luna")], s=40) + [(50, "s", None)]
+                                    for t in ("Polo", "Sur", "Sol", "Luna")], s=40) + [(50, "s", None)]
 
 
 def _decision_sin_mb(enc, ident=DISCOGS):
@@ -1102,7 +1102,7 @@ def test_disco_sin_vinilo_en_mb_con_decision_de_discogs(tmp_path):
     m, carpeta, enc = _sin_vinilo(tmp_path)
     _escribir_decision(carpeta, _decision_sin_mb(enc))
     m.correr()
-    assert m.ficheros(_album_discogs(m)) == ["01 Polo.flac", "02 Mar.flac", "03 Sol.flac",
+    assert m.ficheros(_album_discogs(m)) == ["01 Polo.flac", "02 Sur.flac", "03 Sol.flac",
                                              "04 Luna.flac"]
     assert not (m.raiz / "Vinilo desconocido").exists()
     assert m.log("(revisado por pi)")
@@ -1130,3 +1130,14 @@ def test_decision_sin_discos_es_un_desconocido_revisado(tmp_path):
     e = _estado(m)
     assert e["revision"] == {"pendientes": 0, "fallidas_seguidas": 0}
     assert e["ultima_toma"]["revisada"] is True and e["ultima_toma"]["resultado"] == "desconocido"
+
+
+def test_decision_sin_discos_con_propuesta_guarda_la_propuesta(tmp_path):
+    m = Mundo(tmp_path, TRAMOS_LARGO)
+    m.revisor = None
+    m.correr()
+    carpeta, enc = _encargo(m)
+    _escribir_decision(carpeta, {"resumen": "no reconozco nada", "discos": []})
+    m.correr()
+    assert m.log("me quedo con la propuesta")
+    assert {p["revision"] for p in _pistas(_album_largo(m)).values()} == {"algoritmo"}

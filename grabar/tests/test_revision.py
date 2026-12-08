@@ -53,12 +53,16 @@ def nivel(t):
     return -20.0
 
 
+# Lo que oyó el reconocedor: una canción de cada edición cerca del principio de cada tramo.
+OIDAS = [{"_t": t, "cancion": c} for t in (10.0, 260.0, 450.0) for c in ("A1 t", "A1 d")]
+
+
 def validar(dec, nivel_min=nivel, silencios=None, albumes=None, coleccion=None, oidos=None,
-            segmentos=None):
+            segmentos=None, lineas=None):
     return rv.validar(dec, segmentos if segmentos is not None else [], EDS,
                       SILENCIOS if silencios is None else silencios, DURACION, nivel_min,
                       {} if albumes is None else albumes, set() if coleccion is None else coleccion,
-                      {RGID} if oidos is None else oidos)
+                      {RGID} if oidos is None else oidos, lineas=OIDAS if lineas is None else lineas)
 
 
 def test_decision_buena():
@@ -206,7 +210,8 @@ def validar_dg(dec, ed=None, coleccion=None, album_discogs=None, **kw):
         return ed
     return rv.validar(dec, [], EDS, SILENCIOS, DURACION, kw.get("nivel_min", nivel), {},
                       {7} if coleccion is None else coleccion, set(),
-                      discogs_edicion=consulta, album_discogs=album_discogs)
+                      discogs_edicion=consulta, album_discogs=album_discogs,
+                      lineas=kw.get("lineas", OIDAS))
 
 
 def test_discogs_sin_edicion_en_vinilo_se_guarda_con_la_lista_de_discogs():
@@ -250,7 +255,7 @@ def test_discogs_edicion_no_consultada():
 
 
 def test_discogs_sin_funcion_de_consulta_rechaza():
-    segs, m = rv.validar(sin_mb(), [], EDS, SILENCIOS, DURACION, nivel, {}, {7}, set())
+    segs, m = rv.validar(sin_mb(), [], EDS, SILENCIOS, DURACION, nivel, {}, {7}, set(), lineas=OIDAS)
     assert segs is None and "no consultada" in m
 
 
@@ -277,7 +282,7 @@ def test_discogs_aplica_las_reglas_de_siempre():
     d = sin_mb()
     _corte(d, 43.0)
     segs, m = rv.validar(d, [], EDS, [(0.0, 2.0), (498.0, 500.0)], DURACION, nivel, {}, {7}, set(),
-                         discogs_edicion=lambda i: _discogs())
+                         discogs_edicion=lambda i: _discogs(), lineas=OIDAS)
     assert segs is None and "plena música" in m
 
 
@@ -333,7 +338,7 @@ def test_discos_vacios_es_un_no_reconocido_valido():
 
 def test_validar_y_encargo_con_propuesta_vacia():
     segs, m = rv.validar(sin_mb(), [], EDS, SILENCIOS, DURACION, nivel, {}, {7}, set(),
-                         discogs_edicion=lambda i: _discogs())
+                         discogs_edicion=lambda i: _discogs(), lineas=OIDAS)
     assert m == "ok" and len(segs) == 1
     enc = rv.encargo({"nombre": "1", "flac": Path("/vinilos/.tomas/1.flac")},
                      {"inicio": "2026-12-08T10:00:00+01:00", "duracion": 5.0, "silencios": [],
@@ -487,19 +492,62 @@ def _con_referencia(ms):
 def test_grupo_demasiado_largo_para_su_referencia():
     d = decision(fin=800.0)
     d["discos"][0]["grupos"] = [{"posiciones": ["A1"], "inicio": 0.0, "fin": 702.0}]
-    segs, m = rv.validar(d, [], _con_referencia(249700), [], 800.0, lambda t: -50.0, {}, set(), {RGID})
+    segs, m = rv.validar(d, [], _con_referencia(249700), [], 800.0, lambda t: -50.0, {}, set(), {RGID},
+                         lineas=OIDAS)
     assert segs is None and "A1" in m and "11:42" in m and "4:10" in m
 
 
 def test_grupo_mas_corto_que_la_referencia_vale():
     d = decision(fin=800.0)
     d["discos"][0]["grupos"] = [{"posiciones": ["A1"], "inicio": 0.0, "fin": 234.0}]
-    segs, m = rv.validar(d, [], _con_referencia(321900), [], 800.0, lambda t: -50.0, {}, set(), {RGID})
+    segs, m = rv.validar(d, [], _con_referencia(321900), [], 800.0, lambda t: -50.0, {}, set(), {RGID},
+                         lineas=OIDAS)
     assert segs is not None, m
 
 
 def test_sin_referencia_no_se_comprueba_el_largo():
     d = decision(fin=800.0)
     d["discos"][0]["grupos"] = [{"posiciones": ["A1"], "inicio": 0.0, "fin": 702.0}]
-    segs, m = rv.validar(d, [], _con_referencia(None), [], 800.0, lambda t: -50.0, {}, set(), {RGID})
+    segs, m = rv.validar(d, [], _con_referencia(None), [], 800.0, lambda t: -50.0, {}, set(), {RGID},
+                         lineas=OIDAS)
     assert segs is not None, m
+
+
+def _linea(t, cancion):
+    return {"_t": t, "cancion": cancion}
+
+
+def test_discogs_sin_cancion_oida_en_su_lista_se_rechaza():
+    segs, m = validar_dg(sin_mb(), lineas=[_linea(10.0, "Otra cosa"), _linea(20.0, "Y otra")])
+    assert segs is None and "ninguna canción oída en su tramo está en esa edición" in m
+    assert m.startswith("Discogs 7:")
+
+
+def test_discogs_con_un_titulo_oido_coincidente_por_clave_vale():
+    ed = _discogs()
+    ed["pistas"][0]["titulo"] = "Canción Única"
+    for oida in ("cancion unica", "CANCIÓN ÚNICA (Remix)", "Canción Única - Remastered 1999"):
+        segs, m = validar_dg(sin_mb(), ed=ed, lineas=[_linea(10.0, "Nada"), _linea(30.0, oida)])
+        assert m == "ok", (oida, m)
+
+
+def test_discogs_la_cancion_oida_tiene_que_caer_en_el_tramo():
+    ed = _discogs()
+    d = sin_mb(inicio=100.0)
+    d["discos"][0]["grupos"] = [{"posiciones": ["A1"], "inicio": 100.0, "fin": 140.0}]
+    nivel_bajo = lambda t: -50.0
+    segs, m = validar_dg(d, nivel_min=nivel_bajo, lineas=[_linea(50.0, "A1 d")])   # antes de su tramo
+    assert segs is None and "ninguna canción oída" in m
+    segs, m = validar_dg(d, nivel_min=nivel_bajo, lineas=[_linea(120.0, "A1 d")])
+    assert m == "ok", m
+
+
+def test_mb_con_rgid_oido_pero_sin_titulo_coincidente_en_su_tramo():
+    segs, m = validar(decision(), lineas=[_linea(10.0, "Otra"), _linea(20.0, "Zzz")])
+    assert segs is None and f"{RGID}: ninguna canción oída en su tramo está en esa edición" in m
+
+
+def test_discos_vacios_con_propuesta_se_rechaza():
+    seg, _ = validar(decision())
+    segs, m = validar({"resumen": "x", "discos": []}, segmentos=seg)
+    assert segs is None and "me quedo con la propuesta" in m

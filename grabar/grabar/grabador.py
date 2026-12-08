@@ -607,7 +607,7 @@ class Grabador:
         return revision.validar(decision, p["segmentos"], eds, silencios, duracion,
                                 lambda t: self.d.nivel_min(toma["flac"], t),
                                 self._albumes(p["segmentos"]), self._coleccion(), oidos,
-                                self._discogs_edicion, self._album_discogs)
+                                self._discogs_edicion, self._album_discogs, lineas)
 
     def _discogs_edicion(self, ident: int) -> dict:
         """La edición de Discogs de la caché de las herramientas del revisor (el
