@@ -1141,3 +1141,66 @@ def test_decision_sin_discos_con_propuesta_guarda_la_propuesta(tmp_path):
     m.correr()
     assert m.log("me quedo con la propuesta")
     assert {p["revision"] for p in _pistas(_album_largo(m)).values()} == {"algoritmo"}
+
+
+# ── Discos que pi elige y el algoritmo no propuso (revisión final, hallazgo 1) ─
+
+NUEVO = "aaaaaaaa-0000-0000-0000-000000000001"
+COMP = "aaaaaaaa-0000-0000-0000-000000000002"
+
+
+def _nuevo_y_comp(monkeypatch):
+    """NUEVO (dos ediciones con las mismas posiciones) y un recopilatorio que
+    también trae Norte: en la 2.ª toma el algoritmo atribuye Norte al
+    recopilatorio (`_reasignar`) y solo propone COMP."""
+    monkeypatch.setitem(EDICIONES, NUEVO, [release("ed-a", {"A": ["Norte", "Sur"]}, artista="Largo", s=40),
+                                           release("ed-b", {"A": ["Norte", "Sur"]}, artista="Largo", s=40)])
+    monkeypatch.setitem(EDICIONES, COMP, [release("ed-c", {"A": ["Norte", "Sur", "Pez"]},
+                                                  artista="Varios", s=40)])
+    norte = cancion("Norte", rgid=NUEVO, album="Nuevo")
+    sur = cancion("Sur", rgid=COMP, album="Recopilatorio")
+    return ([(5, "s", None), (40, "m", norte), (50, "s", None), (5, "r", None)]
+            + [(40, "m", norte), (3, "s", None), (40, "m", sur), (50, "s", None)])
+
+
+def _pi_elige_nuevo(tmp_path, monkeypatch, otra_edicion=False):
+    m = Mundo(tmp_path, _nuevo_y_comp(monkeypatch))
+    encargos = []
+
+    def revisor(c):
+        enc = json.loads((c / "encargo.json").read_text())
+        if not any(l["musicbrainz"] == COMP for l in enc["reconocidas"]):
+            return _error_al_instante(c)            # 1.ª toma: la propuesta (Norte en ed-a)
+        encargos.append(enc)
+        assert [p["rgid"] for p in enc["propuesta"]] == [COMP]
+        guardada = (enc["albumes"].get(NUEVO) or {}).get("release_id", "ed-a")
+        pedida = {"ed-a": "ed-b", "ed-b": "ed-a"}[guardada] if otra_edicion else guardada
+        dec = _decision(enc)
+        for d in dec["discos"]:
+            d.update(rgid=NUEVO, release_id=pedida)
+        _escribir_decision(c, dec)
+    m.revisor = revisor
+    m.correr()
+    return m, encargos
+
+
+def test_disco_no_propuesto_ya_guardado_va_a_su_album(tmp_path, monkeypatch):
+    m, encargos = _pi_elige_nuevo(tmp_path, monkeypatch)
+    album = m.raiz / "Largo" / "Nuevo (1989)"
+    # El encargo trae el álbum ya guardado de un disco oído que no está en la propuesta.
+    assert encargos and encargos[0]["albumes"][NUEVO]["grabadas"] == ["A1"]
+    # Nombre y año, los del reconocedor (no «Disco» sin año de la release): sin carpeta duplicada.
+    assert m.ficheros(album) == ["01 Norte.flac", "02 Sur.flac"]
+    assert not (m.raiz / "Largo" / "Disco").exists()
+    assert m.log("A1 Norte: ") and m.log("→ ya grabada")
+    assert len(m.log("(revisado por pi)")) == 1
+
+
+def test_disco_no_propuesto_ya_guardado_no_cambia_de_edicion(tmp_path, monkeypatch):
+    m, encargos = _pi_elige_nuevo(tmp_path, monkeypatch, otra_edicion=True)
+    album = m.raiz / "Largo" / "Nuevo (1989)"
+    guardada = encargos[0]["albumes"][NUEVO]["release_id"]
+    rechazo = m.log("decisión de pi rechazada")
+    assert rechazo and "distinto del del álbum ya guardado" in rechazo[0]
+    assert json.loads((album / ".vinilo-grabar.json").read_text())["release_id"] == guardada
+    assert not (m.raiz / "Largo" / "Disco").exists()

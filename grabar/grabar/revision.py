@@ -185,6 +185,17 @@ def _pistas_discogs(ed: dict) -> list[dict] | str:
     return pistas
 
 
+def linea_disco(rgid: str, lineas, release: dict) -> dict:
+    """La línea del reconocedor que da nombre, año y portada al álbum de un
+    disco que no está en la propuesta: la última oída con ese rgid (la misma
+    que usó el algoritmo al guardarlo antes, así no sale otra carpeta). Sin
+    ninguna, el título y el año de la edición."""
+    oidas = [l for l in lineas or () if isinstance(l, dict) and l.get("musicbrainz") == rgid]
+    if oidas:
+        return dict(oidas[-1])
+    return {"album": release.get("title", ""), "ano": (release.get("date") or "")[:4]}
+
+
 def _t_linea(l) -> float | None:
     return _num(l.get("_t", l.get("t"))) if isinstance(l, dict) else None
 
@@ -326,8 +337,7 @@ def _disco(n, d, segmentos, eds, silencios, duracion, nivel_min, albumes, colecc
         previa = None
     else:
         previa = next((s for s in segmentos if s["rgid"] == rgid), None)
-        linea = dict(previa["linea"]) if previa else {"album": release.get("title", ""),
-                                                      "ano": (release.get("date") or "")[:4]}
+        linea = dict(previa["linea"]) if previa else linea_disco(rgid, lineas, release)
     cara = Cara(letras=sorted({p["letra"] for p in pistas}), completa=True,
                 release_id=release_id, canciones=pistas)
     return {"rgid": rgid, "cara": cara, "release": release, "linea": linea, "anclas": [],

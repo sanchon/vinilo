@@ -47,7 +47,7 @@ from typing import Callable
 from grabar import aviso, letras, revision
 from grabar import biblioteca as bib
 from grabar import herramientas
-from grabar.caras import _letra, _pistas_en_vinilo, clave, identificar
+from grabar.caras import Cara, _letra, _pistas_en_vinilo, clave, identificar
 from grabar.cortador import BYTES_POR_S, Cortador
 from grabar.cortes import cortar
 
@@ -408,8 +408,9 @@ class Grabador:
             # (disco sin edición en vinilo en MusicBrainz): el revisor puede
             # saber qué disco es (la colección de Discogs).
             carpeta = self.revision / toma["nombre"]
+            albumes = self._albumes(segmentos, self._otros_oidos(segmentos, lineas))
             revision.escribir(carpeta, "encargo.json", revision.encargo(
-                toma, meta, lineas, segmentos, self._albumes(segmentos), self.raiz_host))
+                toma, meta, lineas, segmentos, albumes, self.raiz_host))
             self.pendientes.append({"toma": toma, "meta": meta, "carpeta": carpeta,
                                     "segmentos": segmentos,
                                     "plazo": self.d.ahora().timestamp() + ESPERA_REVISION_S})
@@ -440,10 +441,12 @@ class Grabador:
 
     # ── Revisión ─────────────────────────────────────────────────────────
 
-    def _albumes(self, segmentos: list[dict]) -> dict:
-        """Los álbumes ya guardados de los discos de la propuesta (`encargo.json`)."""
+    def _albumes(self, segmentos: list[dict], otros: list[dict] = ()) -> dict:
+        """Los álbumes ya guardados de los discos de la propuesta y de `otros`
+        (de `_seg_disco`: discos oídos, o elegidos por pi, que la propuesta no
+        trae). Van en `encargo.json` y en la validación de la decisión."""
         albumes = {}
-        for seg in segmentos:
+        for seg in [*segmentos, *otros]:
             dir_album = bib.carpeta(self.raiz, self._disco(seg), self.d.ahora())
             guardada = bib.release_guardada(dir_album)
             if guardada:
@@ -451,6 +454,34 @@ class Grabador:
                                         "grabadas": sorted(bib.posiciones_grabadas(dir_album)),
                                         "regrabar": self._regrabar(seg["rgid"])}
         return albumes
+
+    def _seg_disco(self, rgid: str, eds: list, lineas: list[dict],
+                   release_id: str | None = None) -> dict:
+        """Lo justo de un disco que no está en la propuesta para saber la
+        carpeta de su álbum (`_disco`): la edición pedida (o la primera) y la
+        línea del reconocedor que usa `revision.validar` al guardarlo."""
+        release = next((r for r in eds if r.get("id") == release_id), None) or \
+            (eds[0] if eds else {})
+        return {"rgid": rgid, "release": release,
+                "linea": revision.linea_disco(rgid, lineas, release),
+                "cara": Cara(letras=[], completa=False, release_id=release.get("id"))}
+
+    def _otros_oidos(self, segmentos: list[dict], lineas: list[dict]) -> list[dict]:
+        """Los discos oídos en la toma que la propuesta no trae (el reconocedor
+        dio la canción de otro disco y `_reasignar` la movió): pi puede
+        elegirlos y tiene que saber si su álbum ya está guardado."""
+        propuestos = {s["rgid"] for s in segmentos}
+        otros = []
+        for rgid in dict.fromkeys(l["musicbrainz"] for l in lineas if l.get("musicbrainz")):
+            if rgid in propuestos:
+                continue
+            try:
+                eds = self.d.ediciones(rgid)
+            except (OSError, ValueError) as e:
+                self.d.log(f"MusicBrainz no responde ({e}): el encargo va sin el álbum de {rgid}")
+                continue
+            otros.append(self._seg_disco(rgid, eds, lineas))
+        return otros
 
     def _retomar_encargos(self) -> None:
         """Al arrancar: los encargos sin `guardado`, en orden. Los segmentos se
@@ -604,9 +635,16 @@ class Grabador:
                     return None, "MusicBrainz no responde"
         lineas = self._lineas(toma["inicio"], toma["inicio"] + duracion)
         oidos = {l["musicbrainz"] for l in lineas if l.get("musicbrainz")}
+        # Los álbumes ya guardados de todos los discos de la decisión, también
+        # los que pi añade (si no, cambiaría la edición de un álbum guardado).
+        propuestos = {s["rgid"] for s in p["segmentos"]}
+        otros = [self._seg_disco(d["rgid"], eds[d["rgid"]], lineas, d.get("release_id"))
+                 for d in (discos if isinstance(discos, list) else [])
+                 if isinstance(d, dict) and isinstance(d.get("rgid"), str)
+                 and d["rgid"] in eds and d["rgid"] not in propuestos]
         return revision.validar(decision, p["segmentos"], eds, silencios, duracion,
                                 lambda t: self.d.nivel_min(toma["flac"], t),
-                                self._albumes(p["segmentos"]), self._coleccion(), oidos,
+                                self._albumes(p["segmentos"], otros), self._coleccion(), oidos,
                                 self._discogs_edicion, self._album_discogs, lineas)
 
     def _discogs_edicion(self, ident: int) -> dict:
