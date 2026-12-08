@@ -173,3 +173,20 @@ def test_guardar_grupo_anota_nota_y_revision(tmp_path):
     assert {pistas[p]["nota"] for p in ("A1", "A2")} == {"Discogs: 3:57"}
     assert {pistas[p]["revision"] for p in ("A1", "A2")} == {"pi"}
     assert (pistas["A3"]["nota"], pistas["A3"]["revision"]) == ("", "algoritmo")
+
+
+def test_guardar_grupo_discogs_sin_etiquetas_de_musicbrainz(tmp_path):
+    disco = Disco(None, "Artista D", "Disco D", "1990", None, None, None, discogs_release=555)
+    d = bib.carpeta(tmp_path, disco, datetime(2026, 12, 8))
+    assert d == tmp_path / "Artista D" / "Disco D (1990)"
+    canciones = [{"posicion": "A1", "titulo": "Polo", "duracion": 40.0, "numero": 1, "total": 2,
+                  "disco": 1, "discos": 1}]
+    destino = bib.guardar_grupo(flac(tmp_path / ".trabajo" / "g.flac"), d, disco, canciones, "Polo",
+                                "alta", "1", None)
+    f = FLAC(str(destino))
+    assert f["discogs_release_id"] == ["555"] and f["album"] == ["Disco D"]
+    assert not [k for k in f.keys() if k.startswith("musicbrainz")]
+    estado = json.loads((d / ".vinilo-grabar.json").read_text())
+    assert estado["discogs_release"] == 555 and estado["rgid"] is None and estado["release_id"] is None
+    assert bib.discogs_guardada(d) == 555 and bib.release_guardada(d) is None
+    assert bib.discogs_guardada(tmp_path / "no existe") is None

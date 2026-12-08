@@ -8,7 +8,10 @@ posición o el segundo afectado.
 
 Reglas de ``validar``:
 - cada disco tiene edición de MusicBrainz y el release_id que manda es el del
-  álbum ya guardado (si existe) o uno de las ediciones de su rgid;
+  álbum ya guardado (si existe) o uno de las ediciones de su rgid; sin
+  edición en vinilo en MusicBrainz (``rgid`` nulo) vale un disco de la
+  colección de Hugo, con la lista de pistas de Discogs (``discogs_edicion``)
+  y sin etiquetas de MusicBrainz;
 - el disco tiene respaldo: se oyó en la toma, ya está guardado o es de la
   colección de Discogs de Hugo;
 - su tramo cae dentro de la toma y los tramos de distintos discos no se solapan;
@@ -28,7 +31,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import cortes
-from .caras import Cara, _pistas_en_vinilo
+from .caras import Cara, _letra, _pistas_en_vinilo
 
 GRUPO_MIN_S = 30.0      # ningún grupo dura menos
 CORTE_TOL_S = 1.0       # un corte vale a ≤1 s de un silencio
@@ -109,17 +112,25 @@ def _num(x) -> float | None:
 
 def validar(decision: dict, segmentos: list[dict], eds: dict, silencios: list, duracion: float,
             nivel_min: Callable[[float], float], albumes: dict, coleccion: set,
-            oidos: set) -> tuple[list[dict] | None, str]:
+            oidos: set, discogs_edicion: Callable[[int], dict] | None = None,
+            album_discogs: Callable[[dict], dict | None] | None = None
+            ) -> tuple[list[dict] | None, str]:
     """Comprueba la decisión del revisor. Devuelve los segmentos en el formato
-    de `Grabador._proponer` (con `notas`) o `(None, motivo)`."""
+    de `Grabador._proponer` (con `notas`) o `(None, motivo)`.
+
+    `discogs_edicion(id)` da la edición de Discogs (la de ``discogs.edicion``) o
+    lanza OSError/ValueError si no se consultó; `album_discogs(edicion)` da el
+    estado del álbum ya guardado en la carpeta de esa edición (con su
+    ``discogs_release``) o None."""
     try:
         return _validar(decision, segmentos, eds, silencios, duracion, nivel_min, albumes,
-                        coleccion, oidos)
+                        coleccion, oidos, discogs_edicion, album_discogs)
     except Exception as e:  # noqa: BLE001 - la red de seguridad nunca debe romper al grabador
         return None, f"decisión mal formada: {type(e).__name__}: {e}"
 
 
-def _validar(decision, segmentos, eds, silencios, duracion, nivel_min, albumes, coleccion, oidos):
+def _validar(decision, segmentos, eds, silencios, duracion, nivel_min, albumes, coleccion, oidos,
+             discogs_edicion=None, album_discogs=None):
     discos = decision.get("discos") if isinstance(decision, dict) else None
     if not isinstance(discos, list) or not discos:
         return None, "la decisión no trae ningún disco"
@@ -129,13 +140,14 @@ def _validar(decision, segmentos, eds, silencios, duracion, nivel_min, albumes, 
         if not isinstance(d, dict):
             return None, f"disco {n}: formato incorrecto"
         seg, motivo = _disco(n, d, segmentos, eds, silencios, duracion, nivel_min, albumes,
-                             coleccion, oidos)
+                             coleccion, oidos, discogs_edicion, album_discogs)
         if seg is None:
             return None, motivo
-        previa = ediciones.setdefault(seg["rgid"], seg["cara"].release_id)
-        if previa != seg["cara"].release_id:
-            return None, (f"disco {n} ({seg['rgid']}): dos ediciones distintas del mismo disco "
-                          f"({previa} y {seg['cara'].release_id})")
+        if seg["rgid"] is not None:
+            previa = ediciones.setdefault(seg["rgid"], seg["cara"].release_id)
+            if previa != seg["cara"].release_id:
+                return None, (f"disco {n} ({seg['rgid']}): dos ediciones distintas del mismo disco "
+                              f"({previa} y {seg['cara'].release_id})")
         resultado.append(seg)
     resultado.sort(key=lambda s: s["w0"])
     for a, b in zip(resultado, resultado[1:]):
@@ -145,49 +157,98 @@ def _validar(decision, segmentos, eds, silencios, duracion, nivel_min, albumes, 
     return resultado, "ok"
 
 
-def _disco(n, d, segmentos, eds, silencios, duracion, nivel_min, albumes, coleccion, oidos):
+def _pistas_discogs(ed: dict) -> list[dict] | str:
+    """Las pistas de una edición de Discogs en el formato de las de MusicBrainz
+    (con su ``letra`` de cara), o el motivo por el que no sirven."""
+    pistas = []
+    for p in ed.get("pistas") or []:
+        pos = str(p.get("posicion") or "").strip().upper()
+        letra = _letra(pos)
+        if letra is None or len(letra) != 1:
+            return f"la posición «{pos}» de la edición de Discogs {ed.get('id')} no es de una cara (A1, B2…)"
+        pistas.append({"posicion": pos, "letra": letra, "titulo": p.get("titulo", ""),
+                       "duracion": p.get("duracion") or None, "numero": len(pistas) + 1,
+                       "disco": (ord(letra) - ord("A")) // 2 + 1, "recording_id": None,
+                       "track_id": None, "artista": ed.get("artista", "")})
+    if not pistas:
+        return f"la edición de Discogs {ed.get('id')} no trae pistas"
+    if len({p["posicion"] for p in pistas}) != len(pistas):
+        return f"la edición de Discogs {ed.get('id')} repite posiciones"
+    discos = max(p["disco"] for p in pistas)
+    for p in pistas:
+        p["discos"], p["total"] = discos, len(pistas)
+    return pistas
+
+
+def _disco(n, d, segmentos, eds, silencios, duracion, nivel_min, albumes, coleccion, oidos,
+           discogs_edicion=None, album_discogs=None):
     rgid = d.get("rgid")
-    if not rgid:
-        return None, f"disco {n}: disco sin edición de MusicBrainz: aún no soportado"
-    if not isinstance(rgid, str):
-        return None, f"disco {n}: rgid incorrecto"
     dr = d.get("discogs_release")
     en_coleccion = isinstance(dr, int) and not isinstance(dr, bool) and dr in coleccion
-    if rgid not in albumes and rgid not in oidos and not en_coleccion:
-        return None, f"disco {n} ({rgid}): disco sin respaldo (no se oyó en la toma, no está guardado ni es de la colección)"
+    discogs = None
+    if not rgid:
+        # Sin edición en vinilo en MusicBrainz: la lista de pistas de Discogs.
+        if not isinstance(dr, int) or isinstance(dr, bool):
+            return None, f"disco {n}: sin rgid hace falta discogs_release"
+        if not en_coleccion:
+            return None, f"disco {n} (Discogs {dr}): disco sin respaldo (no es de la colección)"
+        try:
+            if discogs_edicion is None:
+                raise ValueError("sin consulta")
+            discogs = discogs_edicion(dr)
+            if not isinstance(discogs, dict):
+                raise ValueError("edición mal formada")
+        except (OSError, ValueError, KeyError):
+            return None, f"disco {n}: edición de Discogs {dr} no consultada"
+        pistas = _pistas_discogs(discogs)
+        if isinstance(pistas, str):
+            return None, f"disco {n} (Discogs {dr}): {pistas}"
+        previo = album_discogs(discogs) if album_discogs else None
+        if previo and previo.get("discogs_release") != dr:
+            return None, (f"disco {n} (Discogs {dr}): el álbum ya está guardado con otra edición "
+                          f"de Discogs")
+        rgid, release_id, release = None, None, discogs
+        et_disco = f"Discogs {dr}"
+    else:
+        if not isinstance(rgid, str):
+            return None, f"disco {n}: rgid incorrecto"
+        if rgid not in albumes and rgid not in oidos and not en_coleccion:
+            return None, f"disco {n} ({rgid}): disco sin respaldo (no se oyó en la toma, no está guardado ni es de la colección)"
 
-    # La edición que manda.
-    guardado = (albumes.get(rgid) or {}).get("release_id")
-    pedido = d.get("release_id")
-    if guardado and pedido and pedido != guardado:
-        return None, (f"disco {n} ({rgid}): release_id {pedido} distinto del del álbum ya "
-                      f"guardado ({guardado})")
-    release_id = guardado or pedido
-    release = next((r for r in eds.get(rgid) or [] if r.get("id") == release_id), None) \
-        if release_id else None
-    if release is None:
-        return None, f"disco {n} ({rgid}): la edición {release_id} no es una de las de ese disco"
-    pistas = _pistas_en_vinilo(release)
-    if not pistas:
-        return None, f"disco {n} ({rgid}): la edición {release_id} no tiene pistas en vinilo"
+        # La edición que manda.
+        guardado = (albumes.get(rgid) or {}).get("release_id")
+        pedido = d.get("release_id")
+        if guardado and pedido and pedido != guardado:
+            return None, (f"disco {n} ({rgid}): release_id {pedido} distinto del del álbum ya "
+                          f"guardado ({guardado})")
+        release_id = guardado or pedido
+        release = next((r for r in eds.get(rgid) or [] if r.get("id") == release_id), None) \
+            if release_id else None
+        if release is None:
+            return None, f"disco {n} ({rgid}): la edición {release_id} no es una de las de ese disco"
+        pistas = _pistas_en_vinilo(release)
+        if not pistas:
+            return None, f"disco {n} ({rgid}): la edición {release_id} no tiene pistas en vinilo"
+        et_disco = rgid
     indice = {p["posicion"]: i for i, p in enumerate(pistas)}
+    ref_ed = release_id or f"Discogs {dr}"
 
     # Su tramo dentro de la toma.
     w0, w1 = _num(d.get("inicio")), _num(d.get("fin"))
     if w0 is None or w1 is None or not 0 <= w0 < w1 <= duracion + 1e-6:
-        return None, (f"disco {n} ({rgid}): el tramo {d.get('inicio')}–{d.get('fin')} s no cabe "
+        return None, (f"disco {n} ({et_disco}): el tramo {d.get('inicio')}–{d.get('fin')} s no cabe "
                       f"en la toma (0–{duracion:.0f} s)")
 
     grupos_dec = d.get("grupos")
     if not isinstance(grupos_dec, list) or not grupos_dec:
-        return None, f"disco {n} ({rgid}): sin grupos"
+        return None, f"disco {n} ({et_disco}): sin grupos"
     vistas: set[str] = set()
     ultima: dict[str, int] = {}      # letra de cara → índice de la última pista usada
     grupos, notas = [], {}
     previo_fin = w0
     for g in grupos_dec:
         if not isinstance(g, dict) or not isinstance(g.get("posiciones"), list) or not g["posiciones"]:
-            return None, f"disco {n} ({rgid}): un grupo sin posiciones"
+            return None, f"disco {n} ({et_disco}): un grupo sin posiciones"
         pos = [str(p).upper() for p in g["posiciones"]]
         ini, fin = _num(g.get("inicio")), _num(g.get("fin"))
         et = "+".join(pos)
@@ -195,7 +256,7 @@ def _disco(n, d, segmentos, eds, silencios, duracion, nivel_min, albumes, colecc
             return None, f"{et}: inicio o fin que no son números"
         for p in pos:
             if p not in indice:
-                return None, f"{p}: posición que no existe en la edición {release_id}"
+                return None, f"{p}: posición que no existe en la edición {ref_ed}"
             if p in vistas:
                 return None, f"{p}: posición repetida en la decisión"
             vistas.add(p)
@@ -236,22 +297,27 @@ def _disco(n, d, segmentos, eds, silencios, duracion, nivel_min, albumes, colecc
         previo_fin = fin
     for desc in d.get("descartes") or []:
         if not isinstance(desc, dict) or not isinstance(desc.get("posiciones") or [], list):
-            return None, f"disco {n} ({rgid}): en los descartes, posiciones debe ser una lista"
+            return None, f"disco {n} ({et_disco}): en los descartes, posiciones debe ser una lista"
         for p in desc.get("posiciones") or []:
             p = str(p).upper()
             if p not in indice:
-                return None, f"{p}: descarte de una posición que no existe en la edición {release_id}"
+                return None, f"{p}: descarte de una posición que no existe en la edición {ref_ed}"
             if p in vistas:
                 return None, f"{p}: posición a la vez guardada y descartada"
 
-    previa = next((s for s in segmentos if s["rgid"] == rgid), None)
-    linea = dict(previa["linea"]) if previa else {"album": release.get("title", ""),
-                                                  "ano": (release.get("date") or "")[:4]}
+    if discogs is not None:
+        linea = {"album": discogs.get("titulo", ""), "ano": str(discogs.get("ano") or "")}
+        previa = None
+    else:
+        previa = next((s for s in segmentos if s["rgid"] == rgid), None)
+        linea = dict(previa["linea"]) if previa else {"album": release.get("title", ""),
+                                                      "ano": (release.get("date") or "")[:4]}
     cara = Cara(letras=sorted({p["letra"] for p in pistas}), completa=True,
                 release_id=release_id, canciones=pistas)
     return {"rgid": rgid, "cara": cara, "release": release, "linea": linea, "anclas": [],
             "oidos": [], "primer_t": w0, "ultimo_t": w1,
-            "eds": eds[rgid], "oidas": previa["oidas"] if previa else [],
+            "eds": eds[rgid] if rgid else [], "oidas": previa["oidas"] if previa else [],
+            "discogs_release": dr if discogs is not None else None,
             "w0": w0, "w1": w1, "grupos": grupos, "notas": notas}, "ok"
 
 

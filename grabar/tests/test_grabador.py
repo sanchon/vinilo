@@ -965,3 +965,94 @@ def test_intentos_sin_poder_escribirlos(tmp_path, monkeypatch):
     assert _pasos_como_main(m, lambda: (segunda / "guardado").exists(), n=5000) == 3
     assert not (primera / "intentos").exists() and (primera / "guardado").exists()
     assert m.log("tras 3 intentos") and m.ficheros() == ["06 Cara B.flac"]
+
+
+# ── Discos de la colección sin edición en vinilo en MusicBrainz (Tarea 5) ───
+
+DISCOGS = 555
+ED_DISCOGS = {"id": DISCOGS, "artista": "Artista D", "titulo": "Disco D", "ano": 1990,
+              "pistas": [{"posicion": f"A{k}", "titulo": t, "duracion": 40.0}
+                         for k, t in enumerate(["Polo", "Mar", "Sol", "Luna"], 1)]}
+
+
+def _cache_discogs(m, coleccion=(DISCOGS,), edicion=ED_DISCOGS):
+    cache = m.datos / "cache"
+    cache.mkdir(parents=True, exist_ok=True)
+    (cache / "discogs-coleccion.json").write_text(json.dumps(
+        {"epoch": 0, "discos": [{"id": i, "artista": "x", "titulo": "y", "ano": 1990}
+                                for i in coleccion]}))
+    if edicion:
+        (cache / f"discogs-{edicion['id']}.json").write_text(json.dumps(edicion))
+
+
+def _decision_discogs(enc, ident=DISCOGS):
+    dec = _decision(enc)
+    for d in dec["discos"]:
+        d.update(rgid=None, release_id=None, discogs_release=ident)
+    return dec
+
+
+def _album_discogs(m):
+    return m.raiz / "Artista D" / "Disco D (1990)"
+
+
+def _revisar_con(tmp_path, preparar):
+    m = Mundo(tmp_path, TRAMOS_LARGO)
+    m.revisor = None
+    preparar(m)
+    m.correr()
+    carpeta, enc = _encargo(m)
+    return m, carpeta, enc
+
+
+def test_disco_de_la_coleccion_sin_edicion_en_mb_se_guarda_con_discogs(tmp_path):
+    m, carpeta, enc = _revisar_con(tmp_path, _cache_discogs)
+    _escribir_decision(carpeta, _decision_discogs(enc))
+    m.correr()
+    album = _album_discogs(m)
+    assert m.ficheros(album) == ["01 Polo.flac", "02 Mar _ Sol.flac", "04 Luna.flac"]
+    assert not _album_largo(m).exists()
+    f = FLAC(str(album / "02 Mar _ Sol.flac"))
+    assert f["title"] == ["Mar / Sol"] and f["album"] == ["Disco D"] and f["albumartist"] == ["Artista D"]
+    assert f["date"] == ["1990"] and f["tracknumber"] == ["2"] and f["tracktotal"] == ["4"]
+    assert f["discogs_release_id"] == [str(DISCOGS)]
+    assert not [k for k in f.keys() if k.startswith("musicbrainz")]
+    assert not f.pictures and not (album / "cover.jpg").exists()
+    estado = json.loads((album / ".vinilo-grabar.json").read_text())
+    assert estado["discogs_release"] == DISCOGS and estado["rgid"] is None
+    assert estado["release_id"] is None and set(estado["pistas"]) == {"A1", "A2", "A3", "A4"}
+    assert {p["revision"] for p in estado["pistas"].values()} == {"pi"}
+    assert m.log("(revisado por pi)")
+
+
+def test_discogs_fuera_de_la_coleccion_guarda_la_propuesta(tmp_path):
+    m, carpeta, enc = _revisar_con(tmp_path, lambda m: _cache_discogs(m, coleccion=(1,)))
+    _escribir_decision(carpeta, _decision_discogs(enc))
+    m.correr()
+    assert not _album_discogs(m).exists()
+    assert m.log("decisión de pi rechazada") and m.log("colección")
+    assert {p["revision"] for p in _pistas(_album_largo(m)).values()} == {"algoritmo"}
+
+
+def test_discogs_sin_consultar_guarda_la_propuesta(tmp_path):
+    m, carpeta, enc = _revisar_con(tmp_path, lambda m: _cache_discogs(m, edicion=None))
+    _escribir_decision(carpeta, _decision_discogs(enc))
+    m.correr()
+    assert not _album_discogs(m).exists()
+    assert m.log(f"edición de Discogs {DISCOGS} no consultada")
+    assert {p["revision"] for p in _pistas(_album_largo(m)).values()} == {"algoritmo"}
+
+
+def test_discogs_album_ya_guardado_con_otra_edicion(tmp_path):
+    def preparar(m):
+        _cache_discogs(m)
+        album = _album_discogs(m)
+        album.mkdir(parents=True)
+        (album / ".vinilo-grabar.json").write_text(json.dumps(
+            {"rgid": None, "release_id": None, "discogs_release": 99, "pistas": {}}))
+    m, carpeta, enc = _revisar_con(tmp_path, preparar)
+    _escribir_decision(carpeta, _decision_discogs(enc))
+    m.correr()
+    assert m.log("el álbum ya está guardado con otra edición de Discogs")
+    assert m.ficheros(_album_discogs(m)) == []
+    assert {p["revision"] for p in _pistas(_album_largo(m)).values()} == {"algoritmo"}

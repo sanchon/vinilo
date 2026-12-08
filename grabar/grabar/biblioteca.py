@@ -31,6 +31,7 @@ class Disco:
     portada: str | None
     release_id: str | None
     artista_id: str | None
+    discogs_release: int | None = None     # disco sin edición en vinilo en MusicBrainz
 
 
 # Copia de ``nombre_seguro`` de cd-bandeja/cd_bandeja/nombres.py (otra imagen).
@@ -134,6 +135,12 @@ def release_guardada(dir_album: Path) -> str | None:
     return _estado_pistas(dir_album).get("release_id")
 
 
+def discogs_guardada(dir_album: Path) -> int | None:
+    """La edición de Discogs con la que se guardó el álbum (discos sin edición
+    en vinilo en MusicBrainz), o None."""
+    return _estado_pistas(dir_album).get("discogs_release")
+
+
 def _escribir_estado(dir_album: Path, e: dict) -> None:
     fd, tmp = tempfile.mkstemp(prefix=".vinilo-grabar-", suffix=".json", dir=dir_album)
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -173,6 +180,7 @@ def guardar_grupo(tmp_flac: Path, dir_album: Path, disco: Disco, canciones: list
                  "musicbrainz_releasegroupid": disco.rgid,
                  "musicbrainz_artistid": disco.artista_id,
                  "musicbrainz_albumartistid": disco.artista_id,
+                 "discogs_release_id": str(disco.discogs_release) if disco.discogs_release else None,
                  "comment": lista_canciones(canciones)}
     for k, v in etiquetas.items():
         if v:
@@ -191,6 +199,8 @@ def guardar_grupo(tmp_flac: Path, dir_album: Path, disco: Disco, canciones: list
                                       "duracion": c.get("duracion"), "confianza": confianza,
                                       "toma": toma, "nota": nota, "revision": revision}
     e["rgid"], e["release_id"] = disco.rgid, disco.release_id
+    if disco.discogs_release:
+        e["discogs_release"] = disco.discogs_release
     en_uso = {p["fichero"] for p in e["pistas"].values()}
     for viejo in viejos - en_uso:
         for f in (viejo, Path(viejo).with_suffix(".lrc").name, Path(viejo).with_suffix(".txt").name):

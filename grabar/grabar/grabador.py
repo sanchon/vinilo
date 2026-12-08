@@ -603,7 +603,25 @@ class Grabador:
         oidos = {l["musicbrainz"] for l in lineas if l.get("musicbrainz")}
         return revision.validar(decision, p["segmentos"], eds, silencios, duracion,
                                 lambda t: self.d.nivel_min(toma["flac"], t),
-                                self._albumes(p["segmentos"]), self._coleccion(), oidos)
+                                self._albumes(p["segmentos"]), self._coleccion(), oidos,
+                                self._discogs_edicion, self._album_discogs)
+
+    def _discogs_edicion(self, ident: int) -> dict:
+        """La edición de Discogs de la caché de las herramientas del revisor (el
+        grabador no tiene el token). OSError/ValueError si no se consultó."""
+        ed = json.loads((self.datos / "cache" / f"discogs-{ident}.json").read_text(encoding="utf-8"))
+        if not isinstance(ed, dict) or not isinstance(ed.get("pistas"), list):
+            raise ValueError("edición de Discogs mal formada")
+        return ed
+
+    def _album_discogs(self, ed: dict) -> dict | None:
+        """El álbum ya guardado en la carpeta de una edición de Discogs: su
+        `discogs_release` (None si no es de Discogs), o None si no hay álbum."""
+        seg = {"release": ed, "discogs_release": ed.get("id"), "cara": None, "linea": {}}
+        dir_album = bib.carpeta(self.raiz, self._disco(seg), self.d.ahora())
+        if not (dir_album / bib.ESTADO).is_file():
+            return None
+        return {"discogs_release": bib.discogs_guardada(dir_album)}
 
     def _coleccion(self) -> set[int]:
         """Los ids de la colección de Discogs, de la caché de las herramientas
@@ -747,6 +765,12 @@ class Grabador:
 
     def _disco(self, seg: dict) -> bib.Disco:
         cara, release, linea = seg["cara"], seg["release"], seg["linea"]
+        if seg.get("discogs_release"):
+            # Sin edición en vinilo en MusicBrainz: los datos de Discogs, sin portada.
+            return bib.Disco(rgid=None, artista=release.get("artista", ""),
+                             album=release.get("titulo", ""), ano=str(release.get("ano") or ""),
+                             portada=None, release_id=None, artista_id=None,
+                             discogs_release=seg["discogs_release"])
         credito = release.get("artist-credit") or []
         artista = "".join(c.get("name", "") + c.get("joinphrase", "") for c in credito) \
             or linea.get("artista", "")

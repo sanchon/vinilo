@@ -187,9 +187,115 @@ def test_respaldo_por_album_guardado():
     assert segs is not None
 
 
-def test_rgid_nulo_aun_no_soportado():
-    segs, m = validar(decision(rgid=None, release_id=None, discogs_release=7), coleccion={7})
-    assert segs is None and "aún no soportado" in m
+def _discogs(ident=7, letras="AB", n=5, dur=20.0):
+    return {"id": ident, "artista": "Phil Collins", "titulo": "Disco D", "ano": 1990,
+            "pistas": [{"posicion": f"{l}{k}", "titulo": f"{l}{k} d", "duracion": dur}
+                       for l in letras for k in range(1, n + 1)]}
+
+
+def sin_mb(**kw):
+    return decision(rgid=None, release_id=None, discogs_release=7, **kw)
+
+
+def validar_dg(dec, ed=None, coleccion=None, album_discogs=None, **kw):
+    ed = _discogs() if ed is None else ed
+
+    def consulta(i):
+        if i != ed["id"]:
+            raise FileNotFoundError(i)
+        return ed
+    return rv.validar(dec, [], EDS, SILENCIOS, DURACION, kw.get("nivel_min", nivel), {},
+                      {7} if coleccion is None else coleccion, set(),
+                      discogs_edicion=consulta, album_discogs=album_discogs)
+
+
+def test_discogs_sin_edicion_en_vinilo_se_guarda_con_la_lista_de_discogs():
+    segs, m = validar_dg(sin_mb())
+    assert m == "ok" and len(segs) == 1
+    s = segs[0]
+    assert s["rgid"] is None and s["discogs_release"] == 7 and s["cara"].release_id is None
+    c = s["cara"].canciones
+    assert [x["posicion"] for x in c][:3] == ["A1", "A2", "A3"] and c[0]["titulo"] == "A1 d"
+    assert [x["numero"] for x in c] == list(range(1, 11)) and {x["total"] for x in c} == {10}
+    assert {x["disco"] for x in c} == {1} and {x["discos"] for x in c} == {1}
+    assert c[0]["duracion"] == 20.0 and c[0]["artista"] == "Phil Collins"
+    assert s["release"]["titulo"] == "Disco D" and s["linea"]["album"] == "Disco D"
+    assert s["linea"]["ano"] == "1990" and s["notas"]["A1"] == "nota A1"
+    assert len(s["grupos"]) == 5 and s["w0"] == 0.0
+
+
+def test_discogs_caras_c_d_son_el_disco_2():
+    ed = _discogs(letras="ABCD")
+    segs, m = validar_dg(sin_mb(), ed=ed)
+    assert m == "ok", m
+    c = segs[0]["cara"].canciones
+    assert [(x["posicion"], x["disco"], x["discos"]) for x in c if x["posicion"] in ("B3", "C1", "D3")] \
+        == [("B3", 1, 2), ("C1", 2, 2), ("D3", 2, 2)]
+    assert [x["numero"] for x in c] == list(range(1, 21))
+
+
+def test_discogs_fuera_de_la_coleccion():
+    segs, m = validar_dg(sin_mb(), coleccion={8})
+    assert segs is None and "colección" in m
+
+
+def test_discogs_release_obligatorio_con_rgid_nulo():
+    segs, m = validar_dg(decision(rgid=None, release_id=None))
+    assert segs is None and "discogs_release" in m
+
+
+def test_discogs_edicion_no_consultada():
+    segs, m = validar_dg(sin_mb(), ed=_discogs(ident=9))
+    assert segs is None and "edición de Discogs 7 no consultada" in m
+
+
+def test_discogs_sin_funcion_de_consulta_rechaza():
+    segs, m = rv.validar(sin_mb(), [], EDS, SILENCIOS, DURACION, nivel, {}, {7}, set())
+    assert segs is None and "no consultada" in m
+
+
+def test_discogs_posicion_inexistente():
+    d = sin_mb()
+    d["discos"][0]["grupos"][0]["posiciones"] = ["Z9"]
+    segs, m = validar_dg(d)
+    assert segs is None and "Z9" in m and "posición que no existe" in m
+
+
+def test_discogs_posiciones_sin_letra_de_cara():
+    ed = _discogs()
+    for i, p in enumerate(ed["pistas"], 1):
+        p["posicion"] = str(i)
+    d = sin_mb()
+    d["discos"][0]["grupos"][0]["posiciones"] = ["1"]
+    segs, m = validar_dg(d, ed=ed)
+    assert segs is None and "cara" in m
+
+
+def test_discogs_aplica_las_reglas_de_siempre():
+    segs, m = validar_dg(sin_mb(), nivel_min=lambda t: -20.0, ed=_discogs(dur=5.0))
+    assert segs is None and "demasiado para" in m
+    d = sin_mb()
+    _corte(d, 43.0)
+    segs, m = rv.validar(d, [], EDS, [(0.0, 2.0), (498.0, 500.0)], DURACION, nivel, {}, {7}, set(),
+                         discogs_edicion=lambda i: _discogs())
+    assert segs is None and "plena música" in m
+
+
+def test_discogs_album_existente_con_otra_edicion():
+    segs, m = validar_dg(sin_mb(), album_discogs=lambda ed: {"discogs_release": 99})
+    assert segs is None and "otra edición de Discogs" in m
+
+
+def test_discogs_album_existente_misma_edicion():
+    segs, m = validar_dg(sin_mb(), album_discogs=lambda ed: {"discogs_release": 7})
+    assert m == "ok"
+    segs, m = validar_dg(sin_mb(), album_discogs=lambda ed: None)
+    assert m == "ok"
+
+
+def test_rgid_nulo_sin_discogs_release_no_vale():
+    segs, m = validar(decision(rgid=None, release_id=None))
+    assert segs is None and "discogs_release" in m
 
 
 def test_tramos_solapados_de_dos_discos():
