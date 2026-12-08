@@ -879,7 +879,7 @@ def test_toma_que_no_se_guarda_no_atasca_la_cola(tmp_path):
     assert errores == 3 and (primera / "intentos").read_text().strip() == "3"
     assert len(m.log(f"no consigo guardar la toma {enc1['toma']} (intento")) == 2
     assert m.log(f"no consigo guardar la toma {enc1['toma']} tras 3 intentos: OSError(")
-    assert m.log("la dejo en .tomas para rehacerla a mano")
+    assert m.log("la dejo en .tomas 7 días para rehacerla a mano")
     assert (primera / "guardado").exists() and (m.raiz / ".tomas" / f"{enc1['toma']}.flac").exists()
     assert m.ficheros() == ["06 Cara B.flac"]
     assert _estado(m)["revision"] == {"pendientes": 0, "fallidas_seguidas": 2}
@@ -934,3 +934,34 @@ def test_encargo_viejo_sin_guardar_se_retoma_y_no_se_borra_en_silencio(tmp_path)
     m2.guion.pos = len(m2.guion.datos)
     m2.correr()
     assert m2.ficheros() == ["01 Cara A.flac"] and m2.log("sin revisar: el revisor falló")
+
+
+def test_intentos_sin_poder_escribirlos(tmp_path, monkeypatch):
+    # Disco lleno: tampoco se puede escribir `intentos`. La cuenta en memoria
+    # basta para soltar la toma a los 3 intentos y seguir con la siguiente.
+    tramos = cara(CARA_A, hueco=0) + [(50, "s", None), (5, "r", None)] + \
+        cara(CARA_B, hueco=0) + [(50, "s", None)]
+    m = Mundo(tmp_path, tramos)
+    m.revisor = None
+    m.correr()
+    primera, enc1 = _encargo(m, 0)
+    segunda, _ = _encargo(m, 1)
+    escribir = g.Path.write_text
+
+    def write_text(self, *a, **kw):
+        if self.name == "intentos":
+            raise OSError(28, "No space left on device (simulado)")
+        return escribir(self, *a, **kw)
+    monkeypatch.setattr(g.Path, "write_text", write_text)
+    extraer = m.grabador.d.extraer
+
+    def extraer_roto(toma, inicio, fin, destino):
+        if toma.stem == enc1["toma"]:
+            raise OSError(28, "No space left on device (simulado)")
+        extraer(toma, inicio, fin, destino)
+    m.grabador.d.extraer = extraer_roto
+    _error_al_instante(primera)
+    _error_al_instante(segunda)
+    assert _pasos_como_main(m, lambda: (segunda / "guardado").exists(), n=5000) == 3
+    assert not (primera / "intentos").exists() and (primera / "guardado").exists()
+    assert m.log("tras 3 intentos") and m.ficheros() == ["06 Cara B.flac"]

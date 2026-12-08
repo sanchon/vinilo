@@ -499,10 +499,10 @@ class Grabador:
         except Exception as e:  # noqa: BLE001 - una toma rota no puede parar la cola ni el bucle
             if not self.pendientes or self.pendientes[0] is not p:
                 raise         # ya estaba guardada y quitada de la cola: falló después (_publicar)
-            intentos = self._intento_fallido(carpeta)
+            intentos = self._intento_fallido(p)
             if intentos >= INTENTOS_GUARDAR:
                 self.d.log(f"no consigo guardar la toma {toma['nombre']} tras {intentos} intentos: "
-                           f"{e!r}; la dejo en .tomas para rehacerla a mano")
+                           f"{e!r}; la dejo en .tomas {TOMAS_DIAS} días para rehacerla a mano")
                 self.fallidas_seguidas += 1
                 self.ultima_toma = {
                     "album": "", "guardadas": 0, "descartadas": 0, "sin_corte": 0,
@@ -516,19 +516,21 @@ class Grabador:
                 raise         # disco lleno, ffmpeg…: el bucle para el latido y Monit avisa
             return True
 
-    def _intento_fallido(self, carpeta: Path) -> int:
-        """Suma un intento fallido de guardar en `carpeta/intentos` (sobrevive
-        a un reinicio) y devuelve cuántos van."""
-        ruta = carpeta / "intentos"
+    def _intento_fallido(self, p: dict) -> int:
+        """Suma un intento fallido de guardar y devuelve cuántos van. Se lleva
+        en memoria y en `<carpeta>/intentos` (sobrevive a un reinicio); con el
+        disco lleno el fichero no se escribe, y manda la cuenta en memoria."""
+        ruta = p["carpeta"] / "intentos"
         try:
             n = int(ruta.read_text().strip() or 0)
         except (OSError, ValueError):
             n = 0
+        p["intentos"] = max(p.get("intentos", 0), n) + 1
         try:
-            ruta.write_text(f"{n + 1}\n")
+            ruta.write_text(f"{p['intentos']}\n")
         except OSError:
             pass
-        return n + 1
+        return p["intentos"]
 
     def _guardar_lista(self, p: dict, decision: dict | None, error: Path, ahora: float) -> bool:
         carpeta, toma, meta = p["carpeta"], p["toma"], p["meta"]
