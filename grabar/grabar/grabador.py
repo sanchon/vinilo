@@ -31,7 +31,7 @@ import tempfile
 import threading
 import time
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
@@ -354,6 +354,7 @@ class Grabador:
         toma["cod"].cerrar()
         duracion = toma["bytes"] / BYTES_POR_S
         inicio = toma["inicio"] if toma["inicio"] is not None else self.d.ahora().timestamp()
+        toma["inicio"] = inicio
         meta = {"inicio": datetime.fromtimestamp(inicio).astimezone().isoformat(),
                 "duracion": duracion, "silencios": silencios, "motivo": motivo}
         toma["flac"].with_suffix(".json").write_text(json.dumps(meta, ensure_ascii=False))
@@ -374,6 +375,12 @@ class Grabador:
                   cuenta: dict) -> str | None:
         """Corta y guarda la toma. Devuelve el álbum (el último), o None si no
         se reconoció ningún disco (entonces va entera a «Vinilo desconocido»)."""
+        return self._guardar(toma, self._proponer(toma, inicio, duracion, silencios), cuenta)
+
+    def _proponer(self, toma: dict, inicio: float, duracion: float, silencios: list) -> list[dict]:
+        """Qué hay en la toma: un dict por segmento (las claves de `_pasadas`
+        más `w0`, `w1` y `grupos`, con los tiempos absolutos de la toma). Lista
+        vacía: disco no reconocido. No escribe nada."""
         segmentos = []
         for rgid, lineas in self._reasignar(_tramos(self._lineas(inicio, inicio + duracion))):
             if not rgid:
@@ -384,13 +391,6 @@ class Grabador:
                 self.d.log(f"MusicBrainz no responde ({e}): no sé qué edición es")
                 continue
             segmentos += self._pasadas(rgid, lineas, eds)
-        if not segmentos:
-            destino = self.raiz / ".trabajo" / f"{toma['nombre']}-desconocido.flac"
-            shutil.copyfile(toma["flac"], destino)
-            final = bib.guardar_desconocido(destino, self.raiz, datetime.fromtimestamp(inicio))
-            self.d.log(f"disco no reconocido: la toma entera a {final.parent.name}")
-            self.d.avisar(final)
-            return None
 
         # Ventana de cada segmento: de un corte de disco (o pasada) al siguiente.
         cortes = [0.0]
@@ -400,9 +400,26 @@ class Grabador:
             cand = [(a, b) for a, b in silencios if b >= desde and a <= hasta + 5 and b <= hasta + 5]
             cortes.append((cand[-1][0] + cand[-1][1]) / 2 if cand else hasta)
         cortes.append(duracion)
-        album = None
         for seg, w0, w1 in zip(segmentos, cortes, cortes[1:]):
-            album = self._guardar_segmento(toma, seg, w0, w1, silencios, cuenta)
+            seg["w0"], seg["w1"] = w0, w1
+            self._cortar_segmento(seg, silencios)
+        return segmentos
+
+    def _guardar(self, toma: dict, segmentos: list[dict], cuenta: dict,
+                 notas: dict | None = None, revision: str = "algoritmo") -> str | None:
+        """Guarda los grupos de cada segmento. Devuelve el álbum (el último), o
+        None si no se reconoció ningún disco (entonces la toma entera va a
+        «Vinilo desconocido»). `notas`: {(rgid, posición de la primera): nota}."""
+        if not segmentos:
+            destino = self.raiz / ".trabajo" / f"{toma['nombre']}-desconocido.flac"
+            shutil.copyfile(toma["flac"], destino)
+            final = bib.guardar_desconocido(destino, self.raiz, datetime.fromtimestamp(toma["inicio"]))
+            self.d.log(f"disco no reconocido: la toma entera a {final.parent.name}")
+            self.d.avisar(final)
+            return None
+        album = None
+        for seg in segmentos:
+            album = self._guardar_segmento(toma, seg, cuenta, notas, revision)
         return album
 
     def _reasignar(self, tramos: list[tuple[str, list[dict]]]) -> list[tuple[str, list[dict]]]:
@@ -468,34 +485,46 @@ class Grabador:
             ultimo = i
         return [p for p in pasadas if p["anclas"]]
 
-    def _guardar_segmento(self, toma: dict, seg: dict, w0: float, w1: float, silencios: list,
-                          cuenta: dict) -> str:
-        cara, release, linea, rgid = seg["cara"], seg["release"], seg["linea"], seg["rgid"]
-        credito = release.get("artist-credit") or []
-        artista = "".join(c.get("name", "") + c.get("joinphrase", "") for c in credito) \
-            or linea.get("artista", "")
-        disco = bib.Disco(rgid=rgid, artista=artista,
-                          album=linea.get("album") or release.get("title", ""),
-                          ano=(linea.get("ano") or release.get("date") or "")[:4],
-                          portada=linea.get("portada") or None, release_id=cara.release_id,
-                          artista_id=(credito[0].get("artist") or {}).get("id") if credito else None)
-        dir_album = bib.carpeta(self.raiz, disco, self.d.ahora())
+    def _cortar_segmento(self, seg: dict, silencios: list) -> None:
+        """Pone en el segmento la edición que ya guarda su álbum (si la hay) y
+        sus `grupos`, con los tiempos absolutos de la toma. No escribe nada."""
+        cara = seg["cara"]
+        dir_album = bib.carpeta(self.raiz, self._disco(seg), self.d.ahora())
         guardada = bib.release_guardada(dir_album)
         if guardada and guardada != cara.release_id:
             otra = next((r for r in seg["eds"] if r.get("id") == guardada), None)
             misma = identificar([otra], seg["oidas"]) if otra else None
             if misma is not None:
-                cara, disco.release_id = misma, guardada
-                claves = [clave(c["titulo"]) for c in cara.canciones]
+                claves = [clave(c["titulo"]) for c in misma.canciones]
                 for k in ("anclas", "oidos"):
-                    seg[k] = [(claves.index(clave(seg["cara"].canciones[i]["titulo"])), t)
+                    seg[k] = [(claves.index(clave(cara.canciones[i]["titulo"])), t)
                               for i, t in seg[k]
-                              if clave(seg["cara"].canciones[i]["titulo"]) in claves]
+                              if clave(cara.canciones[i]["titulo"]) in claves]
+                seg["cara"], cara = misma, misma
 
+        w0, w1 = seg["w0"], seg["w1"]
         sil = [(max(a, w0) - w0, min(b, w1) - w0) for a, b in silencios if b > w0 and a < w1]
         anclas = [(i, t - w0) for i, t in seg["anclas"]]
         oidos = [(i, t - w0) for i, t in seg["oidos"]]
-        grupos = cortar(cara.canciones, anclas, sil, w1 - w0, oidos)
+        seg["grupos"] = [replace(gr, inicio=w0 + gr.inicio, fin=w0 + gr.fin)
+                         for gr in cortar(cara.canciones, anclas, sil, w1 - w0, oidos)]
+
+    def _disco(self, seg: dict) -> bib.Disco:
+        cara, release, linea = seg["cara"], seg["release"], seg["linea"]
+        credito = release.get("artist-credit") or []
+        artista = "".join(c.get("name", "") + c.get("joinphrase", "") for c in credito) \
+            or linea.get("artista", "")
+        return bib.Disco(rgid=seg["rgid"], artista=artista,
+                         album=linea.get("album") or release.get("title", ""),
+                         ano=(linea.get("ano") or release.get("date") or "")[:4],
+                         portada=linea.get("portada") or None, release_id=cara.release_id,
+                         artista_id=(credito[0].get("artist") or {}).get("id") if credito else None)
+
+    def _guardar_segmento(self, toma: dict, seg: dict, cuenta: dict, notas: dict | None,
+                          revision: str) -> str:
+        cara, rgid, grupos = seg["cara"], seg["rgid"], seg["grupos"]
+        disco = self._disco(seg)
+        dir_album = bib.carpeta(self.raiz, disco, self.d.ahora())
         regrabar = self._regrabar(rgid)
         portada = None
         for gr in grupos:
@@ -527,7 +556,7 @@ class Grabador:
             if portada is None and disco.portada:
                 portada = self.d.portada(disco.portada) or b""
             tmp = self.raiz / ".trabajo" / f"{toma['nombre']}-{posiciones[0]}.flac"
-            self.d.extraer(toma["flac"], w0 + gr.inicio, w0 + gr.fin, tmp)
+            self.d.extraer(toma["flac"], gr.inicio, gr.fin, tmp)
             destino = bib.guardar_grupo(tmp, dir_album, disco, cans, titulo, gr.confianza,
                                         toma["nombre"], portada or None)
             self._letra(destino, cans, disco)

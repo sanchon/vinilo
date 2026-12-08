@@ -16,6 +16,7 @@ import json
 import math
 import os
 import random
+import shutil
 import struct
 from datetime import datetime, timedelta, timezone
 
@@ -335,6 +336,22 @@ def test_la_toma_se_conserva_con_sus_silencios(tmp_path):
     assert len(metas) == 1 and metas[0].with_suffix(".flac").exists()
     meta = json.loads(metas[0].read_text())
     assert meta["motivo"] == "silencio" and len(meta["silencios"]) >= 1 and meta["inicio"]
+
+
+def test_proponer_no_escribe_nada(tmp_path):
+    m = Mundo(tmp_path, cara(CARA_A) + [(50, "s", None)]).correr()
+    meta_ruta = next((m.raiz / ".tomas").glob("*.json"))
+    meta = json.loads(meta_ruta.read_text())
+    toma = {"nombre": meta_ruta.stem, "flac": meta_ruta.with_suffix(".flac")}
+    shutil.rmtree(m.raiz / "Phil Collins")           # como si el álbum aún no existiera
+    avisos = len(m.avisos)
+    segmentos = m.grabador._proponer(toma, g._epoch(meta["inicio"]), meta["duracion"],
+                                     meta["silencios"])
+    assert len(segmentos) == 1 and len(segmentos[0]["grupos"]) == 5
+    assert all(gr.guardar for gr in segmentos[0]["grupos"])
+    assert {"w0", "w1"} <= set(segmentos[0])
+    assert sorted(p.name for p in m.raiz.iterdir()) == [".tomas", ".trabajo"]
+    assert not list((m.raiz / ".trabajo").iterdir()) and len(m.avisos) == avisos
 
 
 def test_se_desconecta_al_cerrar(tmp_path):
