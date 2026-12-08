@@ -1204,3 +1204,79 @@ def test_disco_no_propuesto_ya_guardado_no_cambia_de_edicion(tmp_path, monkeypat
     assert rechazo and "distinto del del álbum ya guardado" in rechazo[0]
     assert json.loads((album / ".vinilo-grabar.json").read_text())["release_id"] == guardada
     assert not (m.raiz / "Largo" / "Disco").exists()
+
+
+# ── Lo que pi descarta o deja sin decir queda en el log (revisión final, hallazgo 5) ─
+
+def _grupos_largo(enc):
+    return [{k: gr[k] for k in ("posiciones", "inicio", "fin", "confianza")}
+            for gr in enc["propuesta"][0]["grupos"]]
+
+
+def test_descartes_de_pi_en_el_log_y_en_la_cuenta(tmp_path):
+    m = Mundo(tmp_path, TRAMOS_LARGO)
+    m.revisor = None
+    m.correr()
+    carpeta, enc = _encargo(m)
+    dec = _decision(enc, _grupos_largo(enc)[:2])          # A1 y A2+A3; A4, descartada
+    dec["discos"][0]["descartes"] = [{"posiciones": ["A4"], "nota": "aguja levantada a 0:20"}]
+    _escribir_decision(carpeta, dec)
+    m.correr()
+    assert m.log("A4 Oeste: descartada por pi (aguja levantada a 0:20)")
+    assert m.log("toma cerrada: 2 guardadas, 1 descartadas") and m.log("(revisado por pi)")
+    assert not m.log("sin descartarlas")
+    assert _estado(m)["ultima_toma"]["descartadas"] == 1
+
+
+def test_lo_que_pi_deja_sin_decir_queda_en_el_log(tmp_path):
+    m = Mundo(tmp_path, TRAMOS_LARGO)
+    m.revisor = None
+    m.correr()
+    carpeta, enc = _encargo(m)
+    _escribir_decision(carpeta, _decision(enc, _grupos_largo(enc)[:1]))     # solo A1
+    m.correr()
+    faltan = m.log("sin descartarlas")
+    assert faltan and "A2 Sur, A3 Este, A4 Oeste" in faltan[0]
+    assert m.log("toma cerrada: 1 guardadas, 0 descartadas") and m.log("(revisado por pi)")
+
+
+# ── MusicBrainz caído al validar una decisión (revisión final, hallazgo 6) ───
+
+def _mb_caido(m):
+    def falla(rgid):
+        raise OSError("MusicBrainz no responde: 503")
+    buena = m.grabador.d.ediciones
+    m.grabador.d.ediciones = falla
+    return buena
+
+
+def test_musicbrainz_caido_al_validar_reintenta(tmp_path):
+    m = Mundo(tmp_path, TRAMOS_LARGO)
+    m.revisor = None
+    m.correr()
+    carpeta, enc = _encargo(m)
+    _escribir_decision(carpeta, _decision(enc, nota="revisada"))
+    buena = _mb_caido(m)
+    m.correr()
+    assert not _album_largo(m).exists() and _estado(m)["revision"]["pendientes"] == 1
+    assert m.log("la decisión de pi espera") and not m.log("decisión de pi rechazada")
+    m.grabador.d.ediciones = buena
+    m.adelanto = g.REINTENTO_MB_S + 1
+    m.correr()
+    assert m.log("(revisado por pi)") and \
+        {p["revision"] for p in _pistas(_album_largo(m)).values()} == {"pi"}
+
+
+def test_musicbrainz_caido_al_validar_acaba_guardando_la_propuesta(tmp_path):
+    m = Mundo(tmp_path, TRAMOS_LARGO)
+    m.revisor = None
+    m.correr()
+    carpeta, enc = _encargo(m)
+    _escribir_decision(carpeta, _decision(enc))
+    _mb_caido(m)
+    for k in range(1, g.INTENTOS_GUARDAR + 1):
+        m.adelanto = k * (g.REINTENTO_MB_S + 1)
+        m.correr()
+    assert len(m.log("la decisión de pi espera")) == g.INTENTOS_GUARDAR - 1
+    assert m.log(f"(sin revisar: MusicBrainz no responde ({g.INTENTOS_GUARDAR} intentos))")
+    assert {p["revision"] for p in _pistas(_album_largo(m)).values()} == {"algoritmo"}

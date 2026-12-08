@@ -141,6 +141,10 @@ def _epoch(iso: str) -> float | None:
     return None
 
 
+class MusicBrainzCaido(Exception):
+    """MusicBrainz no responde al validar una decisión: se reintenta luego."""
+
+
 @dataclass
 class Deps:
     estado: Callable[[], dict]              # vinilo.json
@@ -590,11 +594,24 @@ class Grabador:
                 self._cortar_segmento(seg, silencios)
         segmentos, motivo, revisados = p["segmentos"], None, None
         if decision is not None:
-            revisados, motivo = self._validar(decision, p, silencios, duracion)
+            try:
+                revisados, motivo = self._validar(decision, p, silencios, duracion)
+            except MusicBrainzCaido as e:
+                # Una decisión buena no se tira por un 503: se reintenta como
+                # el encargo retomado, hasta INTENTOS_GUARDAR veces.
+                p["mb_fallos"] = p.get("mb_fallos", 0) + 1
+                if p["mb_fallos"] < INTENTOS_GUARDAR:
+                    self.d.log(f"MusicBrainz no responde ({e}): la decisión de pi espera "
+                               f"(intento {p['mb_fallos']} de {INTENTOS_GUARDAR})")
+                    p["reintento"] = ahora + REINTENTO_MB_S
+                    return False
+                motivo = f"MusicBrainz no responde ({p['mb_fallos']} intentos)"
             if revisados is None:
                 self.d.log(f"decisión de pi rechazada: {motivo}")
-            elif decision.get("resumen"):
-                self.d.log(f"pi: {str(decision['resumen']).strip()[:300]}")
+            else:
+                if decision.get("resumen"):
+                    self.d.log(f"pi: {str(decision['resumen']).strip()[:300]}")
+                self._sin_decir(segmentos, revisados)
         elif error.exists():
             try:
                 linea = (error.read_text(encoding="utf-8").strip().splitlines() or [""])[0]
@@ -631,8 +648,8 @@ class Grabador:
             if isinstance(rgid, str) and rgid and rgid not in eds:
                 try:
                     eds[rgid] = self.d.ediciones(rgid)
-                except (OSError, ValueError):
-                    return None, "MusicBrainz no responde"
+                except (OSError, ValueError) as e:
+                    raise MusicBrainzCaido(str(e)) from e
         lineas = self._lineas(toma["inicio"], toma["inicio"] + duracion)
         oidos = {l["musicbrainz"] for l in lineas if l.get("musicbrainz")}
         # Los álbumes ya guardados de todos los discos de la decisión, también
@@ -646,6 +663,24 @@ class Grabador:
                                 lambda t: self.d.nivel_min(toma["flac"], t),
                                 self._albumes(p["segmentos"], otros), self._coleccion(), oidos,
                                 self._discogs_edicion, self._album_discogs, lineas)
+
+    def _sin_decir(self, propuesta: list[dict], revisados: list[dict]) -> None:
+        """Apunta en el log las canciones que la propuesta guardaba y que pi ni
+        guarda ni descarta (por título: pi puede cambiar de disco o edición)."""
+        dichas = set()
+        for seg in revisados:
+            canciones = seg["cara"].canciones
+            for idx in [gr.indices for gr in seg["grupos"]] + \
+                    [d["indices"] for d in seg.get("descartes") or []]:
+                dichas |= {clave(canciones[i]["titulo"]) for i in idx}
+        faltan = [c for seg in propuesta for gr in seg["grupos"]
+                  if gr.guardar and gr.motivo != "fuera"
+                  for c in (seg["cara"].canciones[i] for i in gr.indices)
+                  if clave(c["titulo"]) not in dichas]
+        if faltan:
+            self.d.log("pi deja fuera, sin descartarlas, "
+                       + ", ".join(f"{c['posicion']} {c['titulo']}" for c in faltan)
+                       + ", que la propuesta guardaba")
 
     def _discogs_edicion(self, ident: int) -> dict:
         """La edición de Discogs de la caché de las herramientas del revisor (el
@@ -872,6 +907,12 @@ class Grabador:
                        + (f" ({nota})" if nota else ""))
             if sustituye:
                 self._sustituida(posiciones, dir_album)
+        for desc in seg.get("descartes") or []:
+            cans = [cara.canciones[i] for i in desc["indices"]]
+            nombre = f"{cans[0]['posicion']} {cans[0]['titulo']}" + \
+                (f" (+{len(cans) - 1})" if len(cans) > 1 else "")
+            self.d.log(f"{nombre}: descartada por pi" + (f" ({desc['nota']})" if desc["nota"] else ""))
+            cuenta["descartadas"] += 1
         self.ultimo = {"rgid": rgid, "artista": disco.artista, "album": disco.album}
         return disco.album
 

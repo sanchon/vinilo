@@ -322,15 +322,22 @@ def _disco(n, d, segmentos, eds, silencios, duracion, nivel_min, albumes, colecc
         if isinstance(nota, str) and nota.strip():
             notas[pos[0]] = nota.strip()
         previo_fin = fin
+    descartes = []
     for desc in d.get("descartes") or []:
         if not isinstance(desc, dict) or not isinstance(desc.get("posiciones") or [], list):
             return None, f"disco {n} ({et_disco}): en los descartes, posiciones debe ser una lista"
+        idx = []
         for p in desc.get("posiciones") or []:
             p = str(p).upper()
             if p not in indice:
                 return None, f"{p}: descarte de una posición que no existe en la edición {ref_ed}"
             if p in vistas:
                 return None, f"{p}: posición a la vez guardada y descartada"
+            idx.append(indice[p])
+        if idx:
+            nota = desc.get("nota")
+            descartes.append({"indices": idx,
+                              "nota": nota.strip() if isinstance(nota, str) else ""})
 
     if discogs is not None:
         linea = {"album": discogs.get("titulo", ""), "ano": str(discogs.get("ano") or "")}
@@ -344,7 +351,7 @@ def _disco(n, d, segmentos, eds, silencios, duracion, nivel_min, albumes, colecc
             "oidos": [], "primer_t": w0, "ultimo_t": w1,
             "eds": eds[rgid] if rgid else [], "oidas": previa["oidas"] if previa else [],
             "discogs_release": dr if discogs is not None else None,
-            "w0": w0, "w1": w1, "grupos": grupos, "notas": notas}, "ok"
+            "w0": w0, "w1": w1, "grupos": grupos, "notas": notas, "descartes": descartes}, "ok"
 
 
 def _corte_valido(t: float, silencios: list, nivel_min: Callable[[float], float]) -> bool:
