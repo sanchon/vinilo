@@ -44,6 +44,7 @@ El grabador comprueba la decisión antes de guardar. **Si una sola regla falla, 
 12. **Si el álbum ya está guardado**, su edición no cambia: usa su `release_id` y sus posiciones (puedes tomar duraciones de otra edición, pero no sus posiciones).
 13. El mismo `rgid` no puede ir en dos discos con distinto `release_id`.
 14. Disco **sin edición en vinilo en MusicBrainz**: `"rgid": null`, `"release_id": null` y `"discogs_release"` con el **id de un disco que salga en `coleccion`**. **Tienes que haber llamado a `discogs` con ese id** en esta revisión (el grabador lee esa consulta). Sus posiciones son las de Discogs y tienen que ser de cara (A1, B2…). Si ese álbum ya estaba guardado con otra edición de Discogs, se rechaza.
+    - **Si `discogs` no trae pistas con posición** (pasa en clásica: solo «Sinfonía nº 40 / Sinfonía nº 35»), pon tú la lista en el disco: `"pistas": [{"posicion": "A1", "titulo": "Sinfonía nº 40 en sol menor, KV 550: I. Molto allegro"}, …]`, **todas** las de la edición (también las que descartes), en orden de cara y con las posiciones que dicta la división física de la toma (cada movimiento o canción, una posición). Títulos en el idioma de la funda, con la obra y el movimiento. Con esa lista, la regla 10 se comprueba de otra forma: alguna línea del reconocedor en el tramo tiene que compartir un número de dos o más cifras o una palabra larga con el título de la edición de Discogs (p. ej. «550»). Si Discogs sí trae pistas, mandan las suyas y tu lista no se mira.
 15. `{"discos": []}` («no sé qué disco es») **solo** si la propuesta del algoritmo está vacía. Si el algoritmo propuso un disco, decide sobre él (puedes corregirlo).
 
 No hace falta guardar todas las canciones: lo que no sale entero o no está claro va a `descartes` con su nota.
@@ -82,6 +83,7 @@ Las notas y el resumen, en castellano, cortos y concretos (qué fuente usaste, q
 
 - `inicio`/`fin` en segundos de la toma (números). `confianza`: `alta`, `media` o `sin_corte` (dos o más canciones juntas porque no hay silencio entre ellas).
 - `discogs_release`: el id de Discogs que usaste como referencia, o `null`; obligatorio si `rgid` es `null`.
+- `pistas` (solo con `rgid` nulo y una edición de Discogs sin pistas, regla 14): la lista `[{"posicion", "titulo"}]`; si no, no la pongas.
 - Sin comentarios dentro del JSON ni nada después de él.
 
 Tu última respuesta es solo el JSON.

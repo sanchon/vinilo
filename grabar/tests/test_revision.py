@@ -551,3 +551,47 @@ def test_discos_vacios_con_propuesta_se_rechaza():
     seg, _ = validar(decision())
     segs, m = validar({"resumen": "x", "discos": []}, segmentos=seg)
     assert segs is None and "me quedo con la propuesta" in m
+
+
+# Edición de Discogs sin lista de pistas (solo encabezados, como la 7345633):
+# pi da las posiciones y los títulos, y lo oído tiene que cuadrar con el título.
+ED_SIN_PISTAS = {"id": 7, "artista": "Wolfgang Amadeus Mozart", "ano": 1977, "pistas": [],
+                 "titulo": "Sinfonía Nº 40 En Sol Menor, Kv 550 / Sinfonía Nº 35 En Re Mayor Kv 385"}
+PISTAS_PI = [{"posicion": f"{l}{k}", "titulo": f"Movimiento {l}{k}"} for l in "AB" for k in range(1, 6)]
+OIDAS_KV550 = [{"_t": 10.0, "cancion": "Sinfonie Nr. 40, g-Moll KV 550, Andante"}]
+
+
+def test_discogs_sin_pistas_usa_las_de_pi():
+    segs, m = validar_dg(sin_mb(pistas=PISTAS_PI), ed=ED_SIN_PISTAS, lineas=OIDAS_KV550)
+    assert m == "ok" and len(segs) == 1
+    c = segs[0]["cara"].canciones
+    assert [x["posicion"] for x in c] == [p["posicion"] for p in PISTAS_PI]
+    assert c[0]["titulo"] == "Movimiento A1" and c[0]["duracion"] is None
+    assert c[0]["artista"] == "Wolfgang Amadeus Mozart" and {x["total"] for x in c} == {10}
+    assert segs[0]["linea"]["album"] == ED_SIN_PISTAS["titulo"]
+
+
+def test_discogs_sin_pistas_y_sin_las_de_pi_rechaza():
+    segs, m = validar_dg(sin_mb(), ed=ED_SIN_PISTAS, lineas=OIDAS_KV550)
+    assert segs is None and "no trae pistas" in m
+
+
+def test_discogs_con_pistas_ignora_las_de_pi():
+    segs, m = validar_dg(sin_mb(pistas=PISTAS_PI))
+    assert m == "ok" and segs[0]["cara"].canciones[0]["titulo"] == "A1 d"
+
+
+def test_pistas_de_pi_mal_formadas():
+    for malas, motivo in (
+            ([{"posicion": "A1"}] + PISTAS_PI[1:], "sin título"),
+            ([{"posicion": "1", "titulo": "x"}] + PISTAS_PI[1:], "no es de una cara"),
+            (PISTAS_PI + [PISTAS_PI[0]], "repite posiciones"),
+            ("A1", "lista")):
+        segs, m = validar_dg(sin_mb(pistas=malas), ed=ED_SIN_PISTAS, lineas=OIDAS_KV550)
+        assert segs is None and motivo in m, (malas, m)
+
+
+def test_pistas_de_pi_con_lo_oido_de_otro_disco_rechaza():
+    segs, m = validar_dg(sin_mb(pistas=PISTAS_PI), ed=ED_SIN_PISTAS,
+                         lineas=[{"_t": 10.0, "cancion": "I Cry For You (Instrumental Mix)"}])
+    assert segs is None and "ninguna canción oída" in m

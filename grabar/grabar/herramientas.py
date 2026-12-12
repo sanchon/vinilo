@@ -204,7 +204,8 @@ def _ejecutar(a: argparse.Namespace) -> list[str]:
     if a.orden == "discogs":
         ed = discogs.edicion(a.release_id, _token(), cache_dir())
         return [f"{ed['id']} | {ed['artista']} — {ed['titulo']} ({ed['ano'] or '?'})"] + \
-               [f"{p['posicion']} {p['titulo']} {_mmss(p['duracion'])}" for p in ed["pistas"]]
+               ([f"{p['posicion']} {p['titulo']} {_mmss(p['duracion'])}" for p in ed["pistas"]]
+                or ["sin lista de pistas con posición: pon tú «pistas» en la decisión (regla 14)"])
     if a.orden == "musicbrainz":
         salida = []
         for r in musicbrainz.ediciones(a.rgid):

@@ -156,3 +156,14 @@ def test_shazam_en_paralelo_serializa_esperas(flac, tmp_path):
     [h.start() for h in hilos]
     [h.join() for h in hilos]
     assert len(textos) == 2 and len(dormidas) == 1 and dormidas[0] == pytest.approx(10)
+
+
+def test_discogs_sin_pistas_lo_dice(tmp_path, monkeypatch, capsys):
+    # Clásica: Discogs solo trae encabezados; pi tiene que saber que le toca dar la lista.
+    monkeypatch.setenv("DISCOGS_TOKEN", "x")
+    monkeypatch.setattr(herramientas.discogs, "edicion", lambda *a, **k: {
+        "id": 7, "artista": "Mozart", "titulo": "Sinfonía Nº 40", "ano": 1977, "pistas": []})
+    (tmp_path / "encargo.json").write_text(json.dumps({"flac": "/x.flac"}))
+    assert herramientas.main(["discogs", "7", "--encargo", str(tmp_path)]) == 0
+    sal = capsys.readouterr().out
+    assert "Sinfonía Nº 40" in sal and "pon tú «pistas»" in sal

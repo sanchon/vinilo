@@ -162,11 +162,23 @@ def _validar(decision, segmentos, eds, silencios, duracion, nivel_min, albumes, 
     return resultado, "ok"
 
 
-def _pistas_discogs(ed: dict) -> list[dict] | str:
+def _pistas_discogs(ed: dict, de_pi=None) -> list[dict] | str:
     """Las pistas de una edición de Discogs en el formato de las de MusicBrainz
-    (con su ``letra`` de cara), o el motivo por el que no sirven."""
+    (con su ``letra`` de cara), o el motivo por el que no sirven.
+
+    Si la edición no trae pistas con posición (solo encabezados, como muchas
+    de clásica), valen las que dio pi en la decisión (``de_pi``: posición y
+    título); si las trae, mandan las de Discogs y las de pi no se miran."""
+    origen = [p for p in ed.get("pistas") or [] if p.get("posicion")]
+    if not origen and de_pi is not None:
+        if not isinstance(de_pi, list) or not all(isinstance(p, dict) for p in de_pi):
+            return "las pistas de pi tienen que ser una lista de {posicion, titulo}"
+        for p in de_pi:
+            if not isinstance(p.get("titulo"), str) or not p["titulo"].strip():
+                return f"la pista «{p.get('posicion')}» de pi va sin título"
+        origen = [{"posicion": p.get("posicion"), "titulo": p["titulo"].strip()} for p in de_pi]
     pistas = []
-    for p in ed.get("pistas") or []:
+    for p in origen:
         pos = str(p.get("posicion") or "").strip().upper()
         letra = _letra(pos)
         if letra is None or len(letra) != 1:
@@ -176,7 +188,8 @@ def _pistas_discogs(ed: dict) -> list[dict] | str:
                        "disco": (ord(letra) - ord("A")) // 2 + 1, "recording_id": None,
                        "track_id": None, "artista": ed.get("artista", "")})
     if not pistas:
-        return f"la edición de Discogs {ed.get('id')} no trae pistas"
+        return (f"la edición de Discogs {ed.get('id')} no trae pistas (y la decisión no da "
+                f"«pistas» con posición y título)")
     if len({p["posicion"] for p in pistas}) != len(pistas):
         return f"la edición de Discogs {ed.get('id')} repite posiciones"
     discos = max(p["disco"] for p in pistas)
@@ -194,6 +207,13 @@ def linea_disco(rgid: str, lineas, release: dict) -> dict:
     if oidas:
         return dict(oidas[-1])
     return {"album": release.get("title", ""), "ano": (release.get("date") or "")[:4]}
+
+
+def _señas(titulo: str) -> set[str]:
+    """Lo que identifica un título: números de dos o más cifras y palabras de
+    cinco o más letras, normalizados («Kv 550» → «550», «Haffner» → «haffner»)."""
+    return {w for w in clave(titulo).split()
+            if (w.isdigit() and len(w) >= 2) or (w.isalpha() and len(w) >= 5)}
 
 
 def _t_linea(l) -> float | None:
@@ -220,7 +240,8 @@ def _disco(n, d, segmentos, eds, silencios, duracion, nivel_min, albumes, colecc
                 raise ValueError("edición mal formada")
         except (OSError, ValueError, KeyError):
             return None, f"disco {n}: edición de Discogs {dr} no consultada"
-        pistas = _pistas_discogs(discogs)
+        de_pi = not any(p.get("posicion") for p in discogs.get("pistas") or [])
+        pistas = _pistas_discogs(discogs, d.get("pistas"))
         if isinstance(pistas, str):
             return None, f"disco {n} (Discogs {dr}): {pistas}"
         previo = album_discogs(discogs) if album_discogs else None
@@ -261,9 +282,17 @@ def _disco(n, d, segmentos, eds, silencios, duracion, nivel_min, albumes, colecc
 
     # Lo oído tiene que cuadrar con la edición que manda: si no, pi podría
     # poner los títulos de un disco de la colección sobre otro audio.
-    claves = {clave(p["titulo"]) for p in pistas}
+    # Con los títulos de pi no basta con que coincidan (pi los escribe): lo
+    # oído tiene que compartir alguna palabra o número con el título que da
+    # Discogs a la edición («KV 550» en «Sinfonie Nr. 40, g-Moll KV 550, Andante»).
+    if discogs is not None and de_pi:
+        señas = _señas(discogs.get("titulo", ""))
+        cuadra = lambda c: bool(señas & _señas(c))
+    else:
+        claves = {clave(p["titulo"]) for p in pistas}
+        cuadra = lambda c: clave(c) in claves
     if not any(_t_linea(l) is not None and w0 <= _t_linea(l) <= w1
-               and clave(str(l.get("cancion") or "")) in claves for l in lineas):
+               and cuadra(str(l.get("cancion") or "")) for l in lineas):
         return None, f"{et_disco}: ninguna canción oída en su tramo está en esa edición"
 
     grupos_dec = d.get("grupos")
