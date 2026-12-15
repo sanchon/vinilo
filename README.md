@@ -88,7 +88,7 @@ los ~2–4 s de bajar la aguja (antes, hasta 15 s más).
 de Icecast dan 404 hasta que vuelve la señal (o se pulsa *Escuchar*); el
 canal de vídeo, abierto por `canal.ts`, arranca solo.
 
-**Publicado en Internet tras Authelia** (`one_factor`, grupo `admins`):
+**Publicado en Internet tras Authelia** (`two_factor`, grupo `admins`):
 
 | URL | Qué es |
 |---|---|
