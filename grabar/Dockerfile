@@ -5,7 +5,8 @@
 #   docker build --target test -t vinilo-grabar-test -f vinilo/grabar/Dockerfile vinilo
 #   docker compose build vinilo-grabar && docker compose up -d vinilo-grabar
 FROM python:3.12-slim AS base
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+# upgrade: los parches de seguridad de Debian llegan antes que la imagen oficial (reconstruir_locales)
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 COPY grabar/requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir --disable-pip-version-check --root-user-action=ignore \
