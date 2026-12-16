@@ -2,8 +2,8 @@
 """Busca artistas en el inventario de una tienda de Discogs (solo vinilo).
 
 La API de Discogs no busca dentro del inventario de otro vendedor y la web
-responde 403 (Cloudflare) a curl; FlareSolverr (contenedor del stack) abre
-la web con un navegador de verdad. Ver vinilo/discogs.md.
+responde 403 (Cloudflare) a curl; Byparr (contenedor del stack, API de
+FlareSolverr) abre la web con un navegador de verdad. Ver vinilo/discogs.md.
 
 Uso:
   python3 -I vinilo/discogs-tienda.py [--lp] [--json salida.json] <tienda> "<artista>" ["<artista>" ...]
@@ -26,7 +26,7 @@ if len(args) < 2:
 tienda, artistas = args[0], args[1:]
 
 ip = subprocess.run(["docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",
-                     "flaresolverr"], capture_output=True, text=True, check=True).stdout.strip()
+                     "byparr"], capture_output=True, text=True, check=True).stdout.strip()
 
 def pagina(url):
     req = urllib.request.Request(f"http://{ip}:8191/v1", method="POST",

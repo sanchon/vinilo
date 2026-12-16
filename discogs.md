@@ -32,7 +32,7 @@ No imprimir `$T` ni hacer `set -a; . .env` (ver [`docs/seguridad/secretos.md`](.
 
 ## Buscar en una tienda
 
-La búsqueda dentro de la tienda de un vendedor solo existe en la web. La abre **FlareSolverr** (contenedor `flaresolverr` del stack, el que usa Prowlarr), que pasa el reto de Cloudflare: `POST http://<IP de flaresolverr>:8191/v1` con `{"cmd":"request.get","url":…}` devuelve el HTML. Lo hace `vinilo/discogs-tienda.py`, que saca precio, estado y enlace de cada anuncio:
+La búsqueda dentro de la tienda de un vendedor solo existe en la web. La abre **Byparr** (contenedor `byparr` del stack, el que usa Prowlarr; API de FlareSolverr), que pasa el reto de Cloudflare: `POST http://<IP de byparr>:8191/v1` con `{"cmd":"request.get","url":…}` devuelve el HTML. Lo hace `vinilo/discogs-tienda.py`, que saca precio, estado y enlace de cada anuncio:
 
 ```bash
 python3 -I vinilo/discogs-tienda.py --lp ElArticoDiscos "J.J. Cale" "Mike Oldfield"      # --lp: sin singles de 7"
@@ -53,7 +53,7 @@ python3 -I vinilo/discogs-tienda.py --lp ElArticoDiscos "J.J. Cale" "Mike Oldfie
 
 - **La lista de deseos tarda ~1 min en reflejar los cambios**: justo después de un `PUT`/`DELETE`, el `GET` da un recuento a medias. Esperar antes de comprobar.
 - `marketplace/stats` da el precio **mínimo mundial, de cualquier estado y sin envío**. La API no devuelve los anuncios de una edición ni los portes.
-- La web (`discogs.com/sell/...`, `/seller/...`) devuelve 403 de Cloudflare a `curl` y a WebFetch; se entra con FlareSolverr (ver «Buscar en una tienda»). Los portes los mira Hugo en el navegador.
+- La web (`discogs.com/sell/...`, `/seller/...`) devuelve 403 de Cloudflare a `curl` y a WebFetch; se entra con Byparr (ver «Buscar en una tienda»). Los portes los mira Hugo en el navegador.
 - El inventario de otro vendedor (`/users/<tienda>/inventory`) no admite buscar (solo `sort`, `sort_order` y paginar) y corta en 100 páginas (*«Pagination above 100 disabled for inventories besides your own»*): en tiendas grandes no vale para buscar artistas.
 - La nota (`/rating`) valora sobre todo el disco, no el prensaje. La API no expone las reseñas.
 - `basic_information.year` de una release puede ser `0` (año desconocido).
