@@ -733,8 +733,10 @@ usarla desde otro sitio, `docker stop vinilo` primero.
 
 ## Mantenimiento
 
-`vinilo-local` es imagen local (como `rsnapshot-local`): WUD **no** la vigila.
-Se reconstruye a mano de higos a brevas:
+`vinilo-local`, `vinilo-grabar-local` y `vinilo-reconocer-local` son imágenes locales: WUD **no**
+las vigila. Desde el 2026-12-16 las reconstruye cada domingo el eslabón `reconstruir_locales`
+(`procesos-planificados/reconstruir-locales/`: base y paquetes nuevos, tests, vuelta atrás; no toca
+nada si el plato suena o se graba). A mano, si hace falta:
 
 ```bash
 cd ~/microserver && docker compose build --pull vinilo vinilo-reconocer && docker compose up -d vinilo vinilo-video vinilo-control vinilo-reconocer
