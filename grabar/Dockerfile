@@ -2,7 +2,7 @@
 # más, corta las caras por nivel y guarda cada cara completa en FLAC en la
 # biblioteca «Vinilos» de Jellyfin (issue #7). Imagen local: WUD no la vigila.
 # Contexto: ./vinilo (dockerfile grabar/Dockerfile)
-#   docker build --target test -t vinilo-grabar-test -f vinilo/grabar/Dockerfile vinilo
+#   docker build --target test -t vinilo-grabar-test -f ~/vinilo/grabar/Dockerfile ~/vinilo
 #   docker compose build vinilo-grabar && docker compose up -d vinilo-grabar
 FROM python:3.12-slim AS base
 # upgrade: los parches de seguridad de Debian llegan antes que la imagen oficial (reconstruir_locales)

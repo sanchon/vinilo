@@ -2,7 +2,7 @@
 
     python -m grabar.herramientas <orden> --encargo <carpeta> [argumentos]
 
-La carpeta lleva un ``encargo.json`` (ver ``vinilo/grabar/README.md``) cuyo
+La carpeta lleva un ``encargo.json`` (ver ``grabar/README.md``) cuyo
 ``flac`` es una ruta del host; aquí se traduce a la del contenedor. Cada
 orden escribe a stdout texto compacto para un LLM y sale con 0; un fallo es
 una línea ``ERROR: …`` y salida 1. El agente solo lee: nada se escribe en la

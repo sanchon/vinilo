@@ -10,7 +10,7 @@ FORZAR="${VINILO_FORZAR:-/control/forzar}"
 ESTADO="${VINILO_ESTADO_JSON:-/estado/vinilo.json}"
 TEMA="${VINILO_TEMA_JSON:-/estado/vinilo-tema.json}"
 STREAM="${VINILO_STREAM_URL:-/vinilo.mp3}"
-# vinilo-grabar (vinilo/grabar/README.md): su estado y la bandera para volver
+# vinilo-grabar (grabar/README.md): su estado y la bandera para volver
 # a grabar el último disco (contiene su release group de MusicBrainz).
 GRABAR="${VINILO_GRABAR_ESTADO:-/grabar/estado.json}"
 REGRABAR="${VINILO_REGRABAR:-/control/regrabar}"

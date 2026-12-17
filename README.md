@@ -4,6 +4,14 @@ Emite en directo lo que suena en el tocadiscos conectado a srv3, vía
 Icecast (MP3 320 kbps y FLAC sin pérdida): cualquier trasto con navegador,
 VLC o apps de radio, sin instalar nada.
 
+
+**Dónde vive:** este repo se clona en `~/vinilo` de srv3. Los servicios (`vinilo`,
+`vinilo-control`, `vinilo-video`, `vinilo-reconocer`, `vinilo-grabar`, `icecast`) están en
+el compose del repo `microserver`, que construye desde `~/vinilo`; el revisor es un servicio
+systemd de usuario enlazado desde `~/.config/systemd/user/`. Las imágenes las reconstruye cada
+domingo el eslabón `reconstruir_locales` de `microserver` (aplaza si el plato suena o este repo
+tiene cambios sin commit). Discogs (colección, tiendas): `docs/vinilo/discogs.md` de `microserver`.
+
 ## Piezas
 
 ```
@@ -666,7 +674,7 @@ Con `vinilo-grabar` desplegado, el panel enseña además una línea de grabació
 («● Grabando: probablemente Artista — Álbum» o «Última escucha: 5 canciones
 guardadas de Álbum (21:05)»), leída de `/opt/dockerapps/vinilo-grabar/estado/estado.json`
 (montado en `/grabar`). Sin ese fichero no sale nada. Tests del panel:
-`docker run --rm -v ~/microserver/vinilo:/v:ro --entrypoint sh vinilo-local /v/tests/test_control_cgi.sh`.
+`docker run --rm -v ~/vinilo:/v:ro --entrypoint sh vinilo-local /v/tests/test_control_cgi.sh`.
 
 `forzar` existe porque en reposo no hay mount y el stream daría 404: al pulsar
 *Escuchar* se pide la emisión y se abre el **reproductor** del panel, que

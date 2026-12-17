@@ -1,6 +1,6 @@
 # vinilo-revisor — pi revisa cada toma antes de guardarla
 
-Cuando `vinilo-grabar` cierra una toma con canciones reconocidas, no guarda enseguida: deja un **encargo** en `/srv/vinilos/.revision/<toma>/encargo.json` con su propuesta (disco, edición, grupos y cortes). Este servicio lo ve, lanza **pi** (modelo `deepseek/deepseek-v4-pro:max`: proveedor `deepseek` de pi, la API de DeepSeek, con razonamiento `max`) con unas herramientas de solo lectura, y escribe la decisión. El grabador la valida (`vinilo/grabar/grabar/revision.py`) y guarda; si no llega en 15 min o no es válida, guarda su propia propuesta. Diseño: [`docs/superpowers/specs/2026-12-08-vinilo-revisor-design.md`](../../docs/superpowers/specs/2026-12-08-vinilo-revisor-design.md). Grabador: [`../grabar/README.md`](../grabar/README.md).
+Cuando `vinilo-grabar` cierra una toma con canciones reconocidas, no guarda enseguida: deja un **encargo** en `/srv/vinilos/.revision/<toma>/encargo.json` con su propuesta (disco, edición, grupos y cortes). Este servicio lo ve, lanza **pi** (modelo `deepseek/deepseek-v4-pro:max`: proveedor `deepseek` de pi, la API de DeepSeek, con razonamiento `max`) con unas herramientas de solo lectura, y escribe la decisión. El grabador la valida (`vinilo/grabar/grabar/revision.py`) y guarda; si no llega en 15 min o no es válida, guarda su propia propuesta. Diseño: [`docs/diseno-revisor.md`](../docs/diseno-revisor.md). Grabador: [`../grabar/README.md`](../grabar/README.md).
 
 ## Piezas
 
@@ -43,14 +43,14 @@ Cuando `vinilo-grabar` cierra una toma con canciones reconocidas, no guarda ense
 Tests (el host no tiene pytest), con un pi de mentira (`tests/pi_falso.py`):
 
 ```
-docker run --rm --user 1000:1000 -e PYTHONDONTWRITEBYTECODE=1 -v ~/microserver/vinilo/revisor:/r -w /r vinilo-grabar-test python -m pytest -q -p no:cacheprovider tests
+docker run --rm --user 1000:1000 -e PYTHONDONTWRITEBYTECODE=1 -v ~/vinilo/revisor:/r -w /r vinilo-grabar-test python -m pytest -q -p no:cacheprovider tests
 ```
 
 Prueba de humo de la extensión con un encargo de prueba en `<raíz>/<toma>/encargo.json` (cuesta una llamada a pi, menos de un céntimo):
 
 ```
 VINILO_REVISOR_RAIZ=<raíz> VINILO_REVISOR_ENCARGO=<raíz>/<toma> VINILO_REVISOR_IMAGEN=vinilo-grabar-test \
-  pi -p --no-session --no-builtin-tools --no-extensions --no-mcp -e vinilo/revisor/extension.ts \
+  pi -p --no-session --no-builtin-tools --no-extensions --no-mcp -e ~/vinilo/revisor/extension.ts \
   --model deepseek/deepseek-v4-pro "Llama a la herramienta silencios con umbral -42 y dime cuántos silencios hay"
 ```
 

@@ -5,7 +5,7 @@
 # cortes con esperado.json. Sale con 0 solo si la validación y la comparación
 # pasan.
 #
-#   vinilo/revisor/probar-madonna.sh [--antigua]
+#   ~/vinilo/revisor/probar-madonna.sh [--antigua]
 #
 # --antigua: el encargo lleva la propuesta del algoritmo de antes del arreglo
 # (c2964fd^: 11 grupos, el «Into the Groove» de 11:42), para medir al agente

@@ -7,7 +7,7 @@ reconoció de verdad (registro ``vinilo-reconocidas.jsonl`` del reconocedor; las
 anticipaciones no cuentan), elige disco y edición, corta las canciones solo en
 los silencios (``cortes.py``) y guarda cada una en FLAC en el álbum
 ``/vinilos/<Artista>/<Álbum (año)>/``. Diseño:
-docs/superpowers/specs/2026-11-29-vinilo-grabar-canciones-design.md.
+docs/diseno-grabar-canciones.md.
 
 Antes de guardar, la propuesta del algoritmo pasa por el revisor (pi, servicio
 ``vinilo-revisor`` del host; diseño 2026-12-08-vinilo-revisor): al cerrar la

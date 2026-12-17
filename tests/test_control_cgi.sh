@@ -1,7 +1,7 @@
 #!/bin/sh
 # Arnés de control.cgi (panel del vinilo): estado del grabador y botón de
 # volver a grabar. Se ejecuta en la imagen del panel (busybox sh + jq):
-#   docker run --rm -v ~/microserver/vinilo:/v:ro --entrypoint sh vinilo-local /v/tests/test_control_cgi.sh
+#   docker run --rm -v ~/vinilo:/v:ro --entrypoint sh vinilo-local /v/tests/test_control_cgi.sh
 set -u
 CGI="${CGI:-/v/control.cgi}"
 T=$(mktemp -d)
