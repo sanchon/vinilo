@@ -1,16 +1,15 @@
 # Tocadiscos → toda la casa
 
-Emite en directo lo que suena en el tocadiscos conectado a srv3, vía
+Emite en directo lo que suena en el tocadiscos conectado al servidor, vía
 Icecast (MP3 320 kbps y FLAC sin pérdida): cualquier trasto con navegador,
 VLC o apps de radio, sin instalar nada.
 
 
-**Dónde vive:** este repo se clona en `~/vinilo` de srv3. Los servicios (`vinilo`,
-`vinilo-control`, `vinilo-video`, `vinilo-reconocer`, `vinilo-grabar`, `icecast`) están en
-el compose del repo `microserver`, que construye desde `~/vinilo`; el revisor es un servicio
-systemd de usuario enlazado desde `~/.config/systemd/user/`. Las imágenes las reconstruye cada
-domingo el eslabón `reconstruir_locales` de `microserver` (aplaza si el plato suena o este repo
-tiene cambios sin commit). Discogs (colección, tiendas): `docs/vinilo/discogs.md` de `microserver`.
+Son cinco contenedores más Icecast y un servicio systemd de usuario (el revisor). Comparten
+carpetas, que en este README se nombran por su ruta dentro del contenedor: `/estado` (estado del
+plato y lo que suena), `/control` (banderas del panel), `/fondo` (la ficha del canal), `/vinilos`
+(la biblioteca grabada) y `/datos` (estado y caché del grabador). Despliegue y operación en el
+homelab: repo `microserver`.
 
 ## Piezas
 
@@ -29,7 +28,7 @@ tocadiscos ──▶ USB (PCM2900C) ──▶ [vinilo] ffmpeg ──▶ [icecast
 
 - **`vinilo`** — `capturar.sh`: resuelve la tarjeta ALSA por su **nombre en
   `/dev/snd/by-id`** (o, si no está ahí, en `/dev/snd/by-path`;
-  `VINILO_ALSA_PATH` en `.env`), no por el índice de tarjeta, que baila entre
+  `VINILO_ALSA_PATH`), no por el índice de tarjeta, que baila entre
   arranques. Desde el **2026-11-07** la entrada es el **conversor USB del
   tocadiscos nuevo** (TI/Burr-Brown PCM2900C,
   `usb-BurrBrown_from_Texas_Instruments_USB_AUDIO_CODEC-00`): by-id no cambia
@@ -37,7 +36,7 @@ tocadiscos ──▶ USB (PCM2900C) ──▶ [vinilo] ffmpeg ──▶ [icecast
   desenchufado), **espera a que vuelva** (mirando cada 5 s) y lo publica como
   `Apagado`.
 - **`vinilo-control`** — panel web con el estado y un botón de parar/arrancar,
-  para enlazarlo desde Homepage. Solo crea o borra un fichero-bandera; **no
+  para enlazarlo desde un panel de inicio. Solo crea o borra un fichero-bandera; **no
   tiene el socket de Docker** a propósito (dárselo a una página web es dar
   root del host).
 - **`vinilo-video`** — `video.sh`: el canal de Jellyfin (y de VLC), con la
@@ -46,10 +45,10 @@ tocadiscos ──▶ USB (PCM2900C) ──▶ [vinilo] ffmpeg ──▶ [icecast
   disco con MusicBrainz (ver «Reconocimiento»). Imagen propia,
   `vinilo-reconocer-local`.
 - **`icecast`** — imagen `libretime/icecast`. Contraseñas por variables de
-  entorno (`.env`), sin fichero de config.
+  entorno, sin fichero de config.
 - **`vinilo-grabar`** — graba cada cara completa en FLAC en la biblioteca
-  «Vinilos» de Jellyfin (`/srv/vinilos`), escuchando `/vinilo.flac` como un
-  oyente más; cada toma la revisa pi (`vinilo-revisor`, servicio de usuario en srv3) antes de guardarla. Detalle: [`grabar/README.md`](grabar/README.md) y [`revisor/README.md`](revisor/README.md).
+  «Vinilos» de Jellyfin (`/vinilos`), escuchando `/vinilo.flac` como un
+  oyente más; cada toma la revisa pi (`vinilo-revisor`, servicio systemd de usuario) antes de guardarla. Detalle: [`grabar/README.md`](grabar/README.md) y [`revisor/README.md`](revisor/README.md).
 
 ### Los tres modos del capturador
 
@@ -83,7 +82,7 @@ user-agent `Jellyfin-Server`) y las sesiones de Jellyfin
 (`VINILO_JELLYFIN_KEY`); si falta una clave o falla una consulta, cuenta
 como oyente (prefiere no pausar a cortar a alguien). Una conexión huérfana
 que ya esté abierta se cierra con `POST /LiveStreams/Close?liveStreamId=…`
-(el id sale en `docker logs jellyfin | grep 'Closing live stream\|LiveStreamId'`).
+(el id sale en el log de Jellyfin).
 De la pausa se sale con el panel o **abriendo
 el canal** (Jellyfin o VLC, ver `canal.ts`).
 
@@ -96,28 +95,28 @@ los ~2–4 s de bajar la aguja (antes, hasta 15 s más).
 de Icecast dan 404 hasta que vuelve la señal (o se pulsa *Escuchar*); el
 canal de vídeo, abierto por `canal.ts`, arranca solo.
 
-**Publicado en Internet tras Authelia** (`two_factor`, grupo `admins`):
+**Para publicarlo fuera de casa**, tras un proxy inverso con login:
 
-| URL | Qué es |
+| Ruta | Qué es |
 |---|---|
-| `https://tocadiscos.example.org` | **El panel**: estado, botón de parar/arrancar y "Escuchar". La raíz ya no va al stream: desde que el capturador descansa sin señal, el mount no siempre existe y daba el 404 de Icecast |
-| `https://tocadiscos.example.org/vinilo.mp3` | El stream (también `.flac` y `.ts`) |
+| `/` | **El panel**: estado, botón de parar/arrancar y "Escuchar". La raíz no va al stream: desde que el capturador descansa sin señal, el mount no siempre existe y daba el 404 de Icecast |
+| `/vinilo.mp3` | El stream (también `.flac` y `.ts`), hacia Icecast |
 
-Authelia protege con una cookie de sesión, así que **desde fuera solo se puede
-escuchar por navegador**: VLC y las apps de radio no saben autenticarse. Para
-esas, la URL directa de la LAN, que sigue abierta sin login.
+Un login con cookie de sesión hace que **desde fuera solo se pueda escuchar
+por navegador**: VLC y las apps de radio no saben autenticarse. Para esas, la
+URL directa de Icecast en la LAN.
 
 ## Cómo escuchar
 
 | Dispositivo | Cómo |
 |---|---|
-| Navegador (dentro o fuera de casa) | `https://tocadiscos.example.org` (login de Authelia): en el panel, *Escuchar* → original o sin pops, MP3 o FLAC (el FLAC, en Ogg, puede no sonar en Safari/iPad) |
-| PC, tablet, móvil en la LAN | `http://servidor.lan:8000/vinilo.mp3` (sin login) |
+| Navegador (dentro o fuera de casa) | La URL pública (con login): en el panel, *Escuchar* → original o sin pops, MP3 o FLAC (el FLAC, en Ogg, puede no sonar en Safari/iPad) |
+| PC, tablet, móvil en la LAN | `http://<servidor>:8000/vinilo.mp3` (sin login) |
 | Cualquiera con VLC | Medio → Abrir ubicación de red → la URL de la LAN |
-| Sin pérdida (VLC, navegador) | `http://servidor.lan:8000/vinilo.flac` (Ogg FLAC, solo LAN) |
-| Sin pops | `http://servidor.lan:8000/vinilo-limpio.mp3` y `.flac` (ver «Calidad del audio») |
+| Sin pérdida (VLC, navegador) | `http://<servidor>:8000/vinilo.flac` (Ogg FLAC, solo LAN) |
+| Sin pops | `http://<servidor>:8000/vinilo-limpio.mp3` y `.flac` (ver «Calidad del audio») |
 | FireTV / AndroidTV | VLC for Android → *Nueva transmisión* → la URL de la LAN |
-| Dar de alta la emisora (VLC, apps de radio) | `http://servidor.lan:8010/vinilo.m3u`: MP3, FLAC y el canal con portada (vídeo, por `canal.ts`: arranca aunque esté en pausa), con nombre y logo (`escuchar.m3u`, servida por el panel; solo LAN) |
+| Dar de alta la emisora (VLC, apps de radio) | `http://<servidor>:8010/vinilo.m3u`: MP3, FLAC y el canal con portada (vídeo, por `canal.ts`: arranca aunque esté en pausa), con nombre y logo (`escuchar.m3u`, servida por el panel; solo LAN) |
 
 Lo que suena viaja **dentro del MP3** (metadatos ICY): `StreamTitle='Artista -
 Canción [Álbum]'`, que es lo que enseñan VLC y las apps de radio (ver
@@ -196,16 +195,12 @@ de micro puesta (`Pin-ctls: 0x24: IN VREF_80`); quitarla con `hda-verb`
 bajaría ese ruido subsónico en origen, pero exige `sudo` y no sobrevive a un
 reinicio, así que se resuelve con el filtro.
 
-## Estado en Homepage
+## Estado (`vinilo.json`)
 
-La entrada **Vinilo** del grupo *Aplicaciones* (definida en
-`apps-config/homepage/services.yaml`) enlaza al stream y muestra dos cosas:
-
-- **El chip del contenedor** (`container: vinilo`): lo pinta Homepage con el
-  estado real del daemon Docker. Responde a "¿está el capturador vivo?".
-- **El widget `customapi`**: lee `vinilo.json`, que escribe el propio
-  capturador cada 15 s con el nivel RMS de lo que está entrando. Responde a
-  "¿está sonando algo ahora mismo?".
+El capturador escribe cada 15 s `vinilo.json` con el estado y el nivel RMS de
+lo que está entrando, pensado para un widget de un panel de inicio (en casa,
+un `customapi` de Homepage junto al estado del contenedor). Responde a "¿está
+sonando algo ahora mismo?".
 
 ```json
 {"estado":"Sonando","nivel":"-22.3 dB","emision":"Activa","actualizado":"2026-11-08T00:44:31+01:00"}
@@ -217,8 +212,7 @@ cambio de pista), `vinilo-silencio` (el capturador: existe mientras dura un
 silencio de ≥45 s; ver «Canal en Jellyfin») y `vinilo-tema.json` (el
 reconocedor: lo que suena); ver «Reconocimiento».
 
-El JSON va a `/opt/dockerapps/homepage-status/`, que ya sirve el contenedor
-`homepage-status`. Los estados combinan las dos señales — si el aparato está
+El JSON va a `/estado/`, para que lo sirva quien lo enseñe. Los estados combinan las dos señales — si el aparato está
 encendida (presencia de la tarjeta) y si entra audio (nivel RMS):
 
 | `estado` | Qué significa |
@@ -226,7 +220,7 @@ encendida (presencia de la tarjeta) y si entra audio (nivel RMS):
 | `Sonando` | Hay entrada y señal por encima del umbral |
 | `En silencio` | Hay entrada, pero sin señal: entre canciones, sin disco puesto, o con el plato apagado |
 | `Apagado` | La tarjeta no está: el USB del plato desenchufado (o el plato sin corriente, si alimenta el conversor), o `VINILO_ALSA_PATH` mal |
-| `Error` | ffmpeg se ha caído. Esto sí hay que mirarlo (en rojo en Homepage) |
+| `Error` | ffmpeg se ha caído. Esto sí hay que mirarlo |
 | `Arrancando` | Transitorio de los primeros 15 s, hasta la primera medida |
 
 No hay sondeo ni tarea programada: el latido lo genera el mismo ffmpeg que
@@ -272,7 +266,7 @@ ningún canal, aunque esté en la pestaña Canales). Por eso hay dos piezas más
   del mount MP3, **no** de la entrada ALSA: si se cae, el audio de la casa
   sigue. Cuesta **~9% de un core** emitiendo (medido), 0% en reposo.
 
-  La ficha (`/opt/dockerapps/vinilo/fondo/actual.png`) cambia en caliente:
+  La ficha (`/fondo/actual.png`) cambia en caliente:
   el demuxer `image2` con `-loop 1` vuelve a abrir el fichero en cada
   fotograma y el reconocedor la reemplaza con un rename atómico (comprobado:
   cambia en plena emisión). Si al arrancar aún no existe, emite
@@ -308,7 +302,7 @@ ningún canal, aunque esté en la pestaña Canales). Por eso hay dos piezas más
   sea que el canal está listo antes de que empiece la música.
 
   También arranca **sin señal** si lo pide `canal.ts` (bandera `canal` en
-  `/opt/dockerapps/vinilo/control/`, montada en solo lectura; vale 90 s): es
+  `/control/`, montada en solo lectura; vale 90 s): es
   lo que pasa al abrir el canal en Jellyfin con el plato parado o en pausa.
   Sin música, la guía no pasa a «Sonando»: se queda en «Plato parado».
 
@@ -328,8 +322,8 @@ ningún canal, aunque esté en la pestaña Canales). Por eso hay dos piezas más
   lectura), y los oyentes del `status-json.xsl` de Icecast.
 - **La guía (XMLTV) con el estado del plato**, desde 2026-11-07. La escribe
   el propio `vinilo-video` (`escribir_guia` en `video.sh`, awk) en
-  `/opt/dockerapps/jellyfin/config/vinilo-epg.xml`, que tiene montado (solo
-  ese fichero; se escribe en el sitio, no con `mv`, por ser bind mount):
+  `/jellyfin/vinilo-epg.xml`, el fichero de la config de Jellyfin que tiene
+  montado (solo ese fichero; se escribe en el sitio, no con `mv`, por ser bind mount):
 
   | Cuándo | Programa «ahora» en Jellyfin |
   |---|---|
@@ -353,14 +347,10 @@ ningún canal, aunque esté en la pestaña Canales). Por eso hay dos piezas más
   `http://vinilo-control:8010/img/`, que Jellyfin alcanza por la red de
   Docker. El logo del canal lo dan `tvg-logo` en la m3u y `<icon>` en la guía.
 
-Ficheros y dónde vive la copia viva:
+Jellyfin lee dos ficheros de su config: `vinilo.m3u` (copia a mano de la de
+este repo) y `vinilo-epg.xml` (lo escribe `vinilo-video`).
 
-| Repo | Copia que lee Jellyfin |
-|---|---|
-| `vinilo/vinilo.m3u` | `/opt/dockerapps/jellyfin/config/vinilo.m3u` (copia a mano) |
-| `escribir_guia` en `vinilo/video.sh` | `/opt/dockerapps/jellyfin/config/vinilo-epg.xml` (la escribe el contenedor) |
-
-**Al tocar la m3u hay que copiarla a `/config` y refrescar**: `POST
+**Al tocar la m3u hay que copiarla a la config de Jellyfin y refrescar**: `POST
 /ScheduledTasks/Running/<id de RefreshGuide>` (o *Panel → Tareas → Refresh
 Guide*). Al cambiar las imágenes: rebuild de la imagen y recrear
 `vinilo-control`. El sintonizador y el proveedor se dieron de alta por
@@ -389,19 +379,19 @@ Detalles con su porqué:
 - busybox httpd no interpreta la cabecera `Status:` de un CGI: la línea de
   estado (`HTTP/1.0 302 Found`) la escribe el script entera.
 - Destino según quién pregunte: por la red de Docker (`vinilo-control:8010`,
-  Jellyfin) → `http://icecast:8000/vinilo.ts`; por la LAN (`servidor.lan:8010`,
-  VLC con `vinilo.m3u`) → `http://servidor.lan:8000/vinilo.ts`.
+  Jellyfin) → `http://icecast:8000/vinilo.ts`; por la LAN (`<servidor>:8010`,
+  VLC con `vinilo.m3u`) → `http://<servidor>:8000/vinilo.ts` (el mismo host).
 - **Refrescar la guía no abre las URL de los canales** (solo lee la m3u):
   comprobado, 0 peticiones a `canal.ts` en un Refresh Guide. Si no fuera así,
   cada refresco quitaría la pausa.
 - Cada petición queda en `docker logs vinilo-control` («canal.ts: …»).
 
-La pública (`tocadiscos.example.org`) no sirve para esto: está tras Authelia y
-Jellyfin no sabría autenticarse.
+La URL pública no sirve para esto: está tras el login y Jellyfin no sabría
+autenticarse.
 
 ## Reconocimiento (Shazam)
 
-**Registro para el grabador** (`reconocer/registro.py`, desde 2026-11-29): cada respuesta de Shazam que reconoce una canción añade una línea a `/opt/dockerapps/homepage-status/vinilo-reconocidas.jsonl` con `captura` (hora en que empezó a recibirse el trozo), `offset` (segundo de la canción en que empieza el trozo), canción y artista según Shazam y el disco deducido en ese momento. Las anticipaciones no se escriben. Se recorta a 7 días al arrancar. Lo lee `vinilo-grabar` para saber qué sonó y cuándo empezó cada canción ([`grabar/README.md`](grabar/README.md)). Tests: `docker run --rm --user 1000:1000 -e PYTHONDONTWRITEBYTECODE=1 -v ~/microserver/vinilo/reconocer:/r -w /r vinilo-grabar-test python -m pytest -q -p no:cacheprovider tests`.
+**Registro para el grabador** (`reconocer/registro.py`, desde 2026-11-29): cada respuesta de Shazam que reconoce una canción añade una línea a `/estado/vinilo-reconocidas.jsonl` con `captura` (hora en que empezó a recibirse el trozo), `offset` (segundo de la canción en que empieza el trozo), canción y artista según Shazam y el disco deducido en ese momento. Las anticipaciones no se escriben. Se recorta a 7 días al arrancar. Lo lee `vinilo-grabar` para saber qué sonó y cuándo empezó cada canción ([`grabar/README.md`](grabar/README.md)). Tests (desde la raíz del repo): `docker run --rm --user 1000:1000 -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD/reconocer:/r" -w /r vinilo-grabar-test python -m pytest -q -p no:cacheprovider tests`.
 
 Desde el 2026-11-07, `vinilo-reconocer` (`reconocer/reconocer.py`, Python +
 **shazamio**, la API interna de Shazam: **no oficial**, decisión de Hugo;
@@ -412,7 +402,7 @@ qué disco y qué canción suenan:
   - **Al empezar cada pista**: el capturador detecta el hueco entre pistas
     (`detectar_pistas` en `capturar.sh`: nivel medio en ventanas de 0,5 s;
     hueco = ≥1,5 s por debajo de −42 dB, y pista nueva cuando una ventana pasa
-    de −38) y lo publica en `/opt/dockerapps/homepage-status/vinilo-pista`
+    de −38) y lo publica en `/estado/vinilo-pista`
     («<epoch> <duración>»). El reconocedor coge el trozo **8 s después**: la
     canción sale en la guía, el panel y la ficha a los **~30 s** de empezar
     (medido: 32 s; 8 de espera + 12 de trozo + Shazam, MusicBrainz y la
@@ -434,7 +424,7 @@ qué disco y qué canción suenan:
   impide que el capturador pase a reposo) y se los manda a Shazam. Si falla
   la red o Shazam, espera 5 min. Si no reconoce, mantiene el tema anterior.
 - **Salidas**:
-  - `/opt/dockerapps/homepage-status/vinilo-tema.json`: `cancion`,
+  - `/estado/vinilo-tema.json`: `cancion`,
     `artista`, `album`, `ano`, `portada`, `musicbrainz` (id del disco),
     `shazam` (enlace) y `actualizado`. Disco, año y portada salen de
     MusicBrainz / Cover Art Archive; si MusicBrainz no responde, de Shazam
@@ -484,7 +474,7 @@ qué disco y qué canción suenan:
   - **Ficha para el canal de vídeo** (`ficha.py`, Pillow): 1280×720 con la
     portada sobre un fondo hecho con ella misma desenfocada, y canción,
     artista y disco a la derecha (cortados con «…» si no caben). Sin tema, el
-    plato con «♪ Sonando». En `/opt/dockerapps/vinilo/fondo/actual.png`
+    plato con «♪ Sonando». En `/fondo/actual.png`
     (montado en `vinilo-video`, solo lectura).
     Con letra, otro diseño (ver «Letra en el canal»).
 - **Qué disco es: MusicBrainz, no Shazam.** Shazam acierta la canción, pero
@@ -647,21 +637,21 @@ qué disco y qué canción suenan:
 - Versiones fijadas en `reconocer/Dockerfile` (`shazamio==0.9.0`,
   `shazamio_core==2.0.0`, `pillow==13.0.0`, más `fonts-dejavu-core` para la
   ficha). Va aparte de `vinilo-local` porque `shazamio_core` es Rust sin
-  ruedas para alpine (musl). Se construye con contexto `./vinilo` (para meter
-  `img/sonando.png`).
+  ruedas para alpine (musl). Se construye con la raíz del repo como contexto
+  (para meter `img/sonando.png`).
 
 ## El panel de control
 
 | Dónde | URL |
 |---|---|
-| Desde Homepage o fuera de casa | `https://tocadiscos.example.org/control` (tras Authelia) |
-| En la LAN, sin login | `http://servidor.lan:8010/` |
+| Fuera de casa | la URL pública, `/control` (tras el login) |
+| En la LAN, sin login | `http://<servidor>:8010/` |
 
 Muestra estado, nivel y modo de emisión, lo que suena (portada, canción,
 artista y disco, de `vinilo-tema.json`), un botón que alterna entre parar y
 arrancar y un enlace **Escuchar**. También sirve `/vinilo.m3u` (ver «Cómo
 escuchar») y las imágenes de `img/`. Por dentro solo maneja dos ficheros en
-`/opt/dockerapps/vinilo/control/`:
+`/control/`:
 
 | Fichero | Quién lo crea | Qué hace |
 |---|---|---|
@@ -672,9 +662,8 @@ escuchar») y las imágenes de `img/`. Por dentro solo maneja dos ficheros en
 
 Con `vinilo-grabar` desplegado, el panel enseña además una línea de grabación
 («● Grabando: probablemente Artista — Álbum» o «Última escucha: 5 canciones
-guardadas de Álbum (21:05)»), leída de `/opt/dockerapps/vinilo-grabar/estado/estado.json`
-(montado en `/grabar`). Sin ese fichero no sale nada. Tests del panel:
-`docker run --rm -v ~/vinilo:/v:ro --entrypoint sh vinilo-local /v/tests/test_control_cgi.sh`.
+guardadas de Álbum (21:05)»), leída de `/grabar/estado.json` (el `estado/` del grabador, montado en solo lectura). Sin ese fichero no sale nada. Tests del panel:
+`docker run --rm -v "$PWD:/v:ro" --entrypoint sh vinilo-local /v/tests/test_control_cgi.sh` (desde la raíz del repo).
 
 `forzar` existe porque en reposo no hay mount y el stream daría 404: al pulsar
 *Escuchar* se pide la emisión y se abre el **reproductor** del panel, que
@@ -687,13 +676,13 @@ página: sigue sonando con la pantalla bloqueada o en otra app, y la pantalla
 de bloqueo enseña portada, canción y disco (`?accion=tema`, cada 15 s). El ▶
 vuelve a pedir la emisión (`?accion=pedir`), por si tras una pausa larga el
 capturador está en reposo. Por la URL pública el stream va por el mismo origen
-(vale la sesión de Authelia); desde la LAN, a Icecast directo
+(vale la sesión del login); desde la LAN, a Icecast directo
 (`http://<host>:8000/…`), y entonces ofrece también «Abrir en VLC» (iPhone,
 `vlc-x-callback://`) u «otra app» (Android, `intent://`). Con su manifiesto
 (`?accion=manifiesto`, icono `?accion=icono` = `img/logo.png`) se puede añadir
 a la pantalla de inicio como app; en iOS esa app tiene sus propias cookies y
-pide el login de Authelia una vez. Todo va por el CGI porque, por Traefik,
-el panel solo recibe `/` y `/control…`.
+pide el login una vez. Todo va por el CGI porque el proxy público solo le
+pasa al panel `/` y `/control…`.
 
 Detalles con su porqué, por si alguien los toca:
 
@@ -703,8 +692,8 @@ Detalles con su porqué, por si alguien los toca:
   quita `canal.ts` y el canal no arrancó desde Jellyfin (2026-11-08).
 
 - El httpd de busybox (que viene en `busybox-extras`, no en el busybox base
-  de alpine) **no sabe usar un `.cgi` como índice**, así que la vía pública
-  usa un `replacepath` a `/control.cgi` — no un `stripprefix` — y la LAN se
+  de alpine) **no sabe usar un `.cgi` como índice**, así que el proxy público
+  tiene que reescribir la ruta a `/control.cgi` (no basta con quitar el prefijo) y la LAN se
   cubre con un `index.html` que redirige. La query string, que es la que
   lleva la acción del botón, se conserva.
 - El estado `Pausado` se reescribe en cada vuelta del bucle y no solo al
@@ -721,34 +710,29 @@ Detalles con su porqué, por si alguien los toca:
 
 ```bash
 docker logs -n 30 vinilo                                   # ¿encuentra la tarjeta?
-cat /opt/dockerapps/homepage-status/vinilo.json            # estado que ve Homepage
-curl -s http://servidor.lan:8000/status-json.xsl | jq .       # ¿hay fuente conectada?
+docker exec vinilo cat /estado/vinilo.json                 # estado del plato
+curl -s http://<servidor>:8000/status-json.xsl | jq .      # ¿hay fuente conectada?
 ls -l /dev/snd/by-id/ /dev/snd/by-path/                   # ¿sigue enchufado?
 docker logs vinilo 2>&1 | grep 'pista nueva' | tail       # ¿detecta los cambios de pista?
 docker logs -n 20 vinilo-reconocer                         # qué reconoce y qué disco deduce
-cat /opt/dockerapps/homepage-status/vinilo-tema.json       # lo que suena ahora
 docker logs vinilo-video 2>&1 | grep 'Guía'                # refrescos de la guía de Jellyfin
 ```
 
 **Si cambias la entrada** (otra tarjeta, o vuelta al jack frontal,
-`pci-0000:00:1f.3`): `ls /dev/snd/by-id/ /dev/snd/by-path/`, copia el nombre a
-`VINILO_ALSA_PATH` en `.env` y `docker compose up -d vinilo`.
-`configurar_mixer` solo fija `Input Source` y `Capture` si la tarjeta los
-tiene; otro cacharro con controles distintos necesitará retocarlo.
+`pci-0000:00:1f.3`): `ls /dev/snd/by-id/ /dev/snd/by-path/`, pon el nombre en
+`VINILO_ALSA_PATH` y recrea `vinilo`. `configurar_mixer` solo fija `Input
+Source` y `Capture` si la tarjeta los tiene; otro cacharro con controles
+distintos necesitará retocarlo.
 
 Mientras `vinilo` esté en marcha ocupa la entrada de audio: para grabar o
-usarla desde otro sitio, `docker stop vinilo` primero.
+usarla desde otro sitio, pausarlo desde el panel (o pararlo) primero.
 
-## Mantenimiento
+## Imágenes
 
-`vinilo-local`, `vinilo-grabar-local` y `vinilo-reconocer-local` son imágenes locales: WUD **no**
-las vigila. Desde el 2026-12-16 las reconstruye cada domingo el eslabón `reconstruir_locales`
-(`procesos-planificados/reconstruir-locales/`: base y paquetes nuevos, tests, vuelta atrás; no toca
-nada si el plato suena o se graba). A mano, si hace falta:
-
-```bash
-cd ~/microserver && docker compose build --pull vinilo vinilo-reconocer && docker compose up -d vinilo vinilo-video vinilo-control vinilo-reconocer
-```
+`vinilo-local` (`Dockerfile`: capturador, vídeo y panel), `vinilo-reconocer-local`
+(`reconocer/Dockerfile`) y `vinilo-grabar-local` (`grabar/Dockerfile`, con su etapa `test`), todas
+con la raíz del repo como contexto. Los scripts van **dentro de la imagen**: un cambio no se aplica
+hasta reconstruirla y recrear el contenedor (un cambio sin rebuild quedó latente 4 días, 2026-09-13).
 
 ## Decisiones y lo descartado
 

@@ -1,6 +1,6 @@
 # vinilo-revisor: un agente revisa cada toma antes de guardarla — diseño
 
-Revisión del grabador de vinilos (issue #7) tras la tercera escucha real (*The Immaculate Collection*, 2026-12-08). Sustituye la parte de «el algoritmo decide» del diseño [`2026-11-29-vinilo-grabar-canciones-design.md`](2026-11-29-vinilo-grabar-canciones-design.md). El resto de ese diseño (tomas, registro del reconocedor, ficheros, etiquetas, aviso de dar la vuelta) sigue igual salvo donde se dice aquí.
+Revisión del grabador de vinilos (issue #7) tras la tercera escucha real (*The Immaculate Collection*, 2026-12-08). Sustituye la parte de «el algoritmo decide» del diseño [`2026-11-29-vinilo-grabar-canciones-design.md`](diseno-grabar-canciones.md). El resto de ese diseño (tomas, registro del reconocedor, ficheros, etiquetas, aviso de dar la vuelta) sigue igual salvo donde se dice aquí.
 
 ## Intención
 

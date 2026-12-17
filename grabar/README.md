@@ -12,23 +12,23 @@ Cada escucha de vinilo deja en Jellyfin, en la biblioteca **«Vinilos»**, un á
 | `grabar/cortes.py` | Dónde empieza y acaba cada canción: anclas de Shazam, duraciones de MusicBrainz y silencios |
 | `grabar/biblioteca.py` | Nombres, etiquetas, portada y estado de cada álbum |
 | `grabar/revision.py` | El encargo para el revisor y la validación estricta de su decisión: solo cortes en silencio, orden por cara, una edición por disco, duraciones creíbles, alguna canción oída en el tramo de cada disco |
-| `grabar/discogs.py` + `grabar/herramientas.py` | La colección de Discogs de Hugo y sus ediciones (caché en `/opt/dockerapps/vinilo-grabar/cache`), y las herramientas de solo lectura que usa pi (`python -m grabar.herramientas`: niveles, silencios, colección, Discogs, MusicBrainz, Shazam) |
-| `../revisor/` | **Revisor** (servicio de usuario `vinilo-revisor` en srv3): revisa cada toma con pi y decide los cortes. Detalle: [`../revisor/README.md`](../revisor/README.md) |
+| `grabar/discogs.py` + `grabar/herramientas.py` | La colección de Discogs de Hugo y sus ediciones (caché en `/datos/cache`), y las herramientas de solo lectura que usa pi (`python -m grabar.herramientas`: niveles, silencios, colección, Discogs, MusicBrainz, Shazam) |
+| `../revisor/` | **Revisor** (servicio systemd de usuario `vinilo-revisor`, en el host): revisa cada toma con pi y decide los cortes. Detalle: [`../revisor/README.md`](../revisor/README.md) |
 | `grabar/jellyfin.py` | Refresco de la biblioteca tras cada canción guardada (copia del de `cd-bandeja`) |
-| Registro del reconocedor | `/opt/dockerapps/homepage-status/vinilo-reconocidas.jsonl`: una línea por cada canción que Shazam reconoce, con la hora y el segundo de la canción en que cayó el trozo ([`../README.md`](../README.md), «Reconocimiento») |
-| Monit `vinilo_grabar_latido` | Avisa si el grabador deja de latir (`/opt/dockerapps/vinilo-grabar/latido`, cada 30 s desde un hilo propio). El latido **se para a propósito** si algo falla que no es la red (disco lleno, permisos, ffmpeg), para que el fallo llegue por correo |
+| Registro del reconocedor | `/estado/vinilo-reconocidas.jsonl`: una línea por cada canción que Shazam reconoce, con la hora y el segundo de la canción en que cayó el trozo ([`../README.md`](../README.md), «Reconocimiento») |
+| Latido | `/datos/latido`, cada 30 s desde un hilo propio, para que lo vigile un monitor externo. **Se para a propósito** si algo falla que no es la red (disco lleno, permisos, ffmpeg), para que el fallo se note |
 
 Si el contenedor se cae, el directo sigue igual: solo es un oyente de Icecast.
 
 ## Dónde queda cada cosa
 
-- `/srv/vinilos/<Artista>/<Álbum (año)>/NN Título.flac` + `cover.jpg` (Jellyfin: `/media/vinilos`). `NN` es el número de pista en el álbum entero; con varios discos, `D-NN` (`2-03`).
+- `/vinilos/<Artista>/<Álbum (año)>/NN Título.flac` + `cover.jpg` (la biblioteca «Vinilos» de Jellyfin). `NN` es el número de pista en el álbum entero; con varios discos, `D-NN` (`2-03`).
 - Los discos no reconocidos van enteros, sin cortar: `Vinilo desconocido/Vinilo desconocido (AAAA-MM-DD HH_MM)/Vinilo desconocido (AAAA-MM-DD HH_MM).flac`, uno por toma.
 - `.vinilo-grabar.json` en cada álbum: el disco, la edición (y `discogs_release` si no la hay en vinilo en MusicBrainz) y, por posición («A3»), el fichero, la fecha, la duración, la confianza del corte, la toma, quién decidió (`revision`: «pi» o «algoritmo») y la nota del revisor.
-- `/srv/vinilos/.revision/<toma>/`: el encargo para el revisor y su respuesta (`decision.json` y `revision.md` con el razonamiento, o `error.txt`); `guardado` cuando el grabador ya guardó. Se borran a los 7 días.
-- `/srv/vinilos/.tomas/`: cada toma entera en FLAC con un `.json` al lado (inicio, duración, silencios y motivo de cierre), para poder volver a cortarla. Se borran a los 7 días.
-- `/srv/vinilos/.trabajo/`: trozos a medias. Se vacía al arrancar.
-- `/opt/dockerapps/vinilo-grabar/estado/estado.json`: lo que se graba ahora, el último disco y la última toma (lo enseña el panel).
+- `/vinilos/.revision/<toma>/`: el encargo para el revisor y su respuesta (`decision.json` y `revision.md` con el razonamiento, o `error.txt`); `guardado` cuando el grabador ya guardó. Se borran a los 7 días.
+- `/vinilos/.tomas/`: cada toma entera en FLAC con un `.json` al lado (inicio, duración, silencios y motivo de cierre), para poder volver a cortarla. Se borran a los 7 días.
+- `/vinilos/.trabajo/`: trozos a medias. Se vacía al arrancar.
+- `/datos/estado/estado.json`: lo que se graba ahora, el último disco y la última toma (lo enseña el panel).
 
 Jellyfin no ve `.tomas`, `.trabajo` ni `.revision`: empiezan por punto.
 
@@ -42,22 +42,19 @@ Jellyfin no ve `.tomas`, `.trabajo` ni `.revision`: empiezan por punto.
 - **A medias**: una canción (o un grupo) más corta que su duración de MusicBrainz menos max(5 s, 3 %) se descarta: aguja levantada, pausa, toma empezada a mitad.
 - **Revisión con pi** (desde 2026-12-08, [diseño](../docs/diseno-revisor.md)): con alguna canción reconocida, el grabador no guarda enseguida su propuesta: deja un encargo en `.revision/` y espera hasta 15 min la decisión del revisor, sin dejar de escuchar. La valida y guarda lo que decidió pi; si no llega, falla o no pasa la validación, guarda su propia propuesta («sin revisar», con el motivo en el log y en el panel). Guarda solo con el stream soltado, así que un guardado largo puede retrasar un poco la reconexión para la cara siguiente. Discos sin edición en vinilo en MusicBrainz: se guardan con la edición de la colección de Discogs; si su ficha no trae pistas con posición (pasa en clásica: solo «Sinfonía nº 40 / Sinfonía nº 35»), con las posiciones y títulos que da pi en `pistas`, y lo oído tiene que compartir un número o una palabra larga con el título de la edición (2026-12-12, Mozart de Zafiro).
 - **El álbum se va llenando**: escuchas una cara y salen sus canciones; otro día la otra, y se añaden. Una canción ya grabada no se vuelve a grabar («ya grabada» en el log).
-- **Volver a grabar**: el panel deja el disco en `/opt/dockerapps/vinilo/control/regrabar`. Con esa bandera (menos de 24 h), las canciones de ese disco sustituyen a las que había. Se quita sola cuando todas las grabadas se han vuelto a grabar, o a las 24 h.
-- **Aviso para darle la vuelta** (`aviso.py`): con la toma abierta y 10 s de silencio, si el silencio empezó a 20 s o menos de donde debería acabar la cara (inicio de la última canción reconocida más lo que le queda según MusicBrainz), POST al webhook de HA (`VINILO_GRABAR_AVISO_URL`), que avisa al iPhone y a las teles encendidas (`apps-config/homeassistant/packages/vinilo_avisos.yaml`). Una vez por cara: «Se ha acabado la cara A de …: dale la vuelta», o «Se ha acabado … (cara D)» si era la última. Con un disco no reconocido, al cerrar la toma: «El disco se ha parado». Si el webhook falla, se dice en el log y la grabación sigue.
+- **Volver a grabar**: el panel deja el disco en `/control/regrabar`. Con esa bandera (menos de 24 h), las canciones de ese disco sustituyen a las que había. Se quita sola cuando todas las grabadas se han vuelto a grabar, o a las 24 h.
+- **Aviso para darle la vuelta** (`aviso.py`): con la toma abierta y 10 s de silencio, si el silencio empezó a 20 s o menos de donde debería acabar la cara (inicio de la última canción reconocida más lo que le queda según MusicBrainz), POST al webhook `VINILO_GRABAR_AVISO_URL` (pensado para Home Assistant, que avisa al móvil y a las teles). Una vez por cara: «Se ha acabado la cara A de …: dale la vuelta», o «Se ha acabado … (cara D)» si era la última. Con un disco no reconocido, al cerrar la toma: «El disco se ha parado». Si el webhook falla, se dice en el log y la grabación sigue.
 - **Se desconecta al cerrar la toma**, para que el capturador vuelva al reposo (cuenta oyentes), y no vuelve hasta ver un «En silencio» y después «Sonando» (en el surco final, `capturar.sh` dice «Sonando» porque su umbral es −50 dB). También se suelta tras 4 min conectado sin toma.
 
 ## Operación
 
 ```bash
 docker logs -f vinilo-grabar    # «A3 Find a Way to My Heart: 6:10, corte alta → guardada», «toma cerrada: 5 guardadas…»
-cat /opt/dockerapps/vinilo-grabar/estado/estado.json
-tail -3 /opt/dockerapps/homepage-status/vinilo-reconocidas.jsonl
-# Tests (sin red):
-docker build -q --target test -t vinilo-grabar-test -f ~/vinilo/grabar/Dockerfile ~/vinilo && docker run --rm vinilo-grabar-test
-# Reconstruir (WUD no la vigila: imagen local):
-docker compose build vinilo-grabar && docker compose up -d vinilo-grabar
+docker exec vinilo-grabar cat /datos/estado/estado.json
+# Tests (sin red), desde la raíz del repo:
+docker build -q --target test -t vinilo-grabar-test -f grabar/Dockerfile . && docker run --rm vinilo-grabar-test
 ```
 
-Biblioteca «Vinilos» en Jellyfin (fuera del repo; si se vuelve a crear): tipo `music`, `/media/vinilos`, opciones copiadas de «CD en la bandeja», y después «Escanear todas las bibliotecas» **cuando ya haya algo grabado**: creada vacía, Jellyfin marcó `/media/vinilos` como «inaccessible or empty» y no hizo caso del refresco de la biblioteca hasta otro escaneo completo con el primer FLAC dentro (2026-11-29). Ni `hugo` ni `otro-usuario` tienen «todas las bibliotecas»: hay que activársela a cada uno (2026-11-29).
+La biblioteca de Jellyfin conviene crearla cuando ya haya algo grabado: creada vacía, Jellyfin la marcó «inaccessible or empty» y no hizo caso del refresco hasta otro escaneo completo (2026-11-29).
 
-uid 1000, sin socket de Docker. Clave de Jellyfin en `.env`, `VINILO_GRABAR_JELLYFIN_KEY` (fila `vinilo-grabar` de ApiKeys). MusicBrainz: User-Agent propio, ≥1,5 s entre peticiones, reintentos ante 503 (3, 6 y 9 s), caché por *release group*.
+uid 1000, sin socket de Docker. Clave de API de Jellyfin en `VINILO_GRABAR_JELLYFIN_KEY` (URL en `VINILO_GRABAR_JELLYFIN_URL`). MusicBrainz: User-Agent propio, ≥1,5 s entre peticiones, reintentos ante 503 (3, 6 y 9 s), caché por *release group*.
