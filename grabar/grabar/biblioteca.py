@@ -34,7 +34,7 @@ class Disco:
     discogs_release: int | None = None     # disco sin edición en vinilo en MusicBrainz
 
 
-# Copia de ``nombre_seguro`` de cd-bandeja/cd_bandeja/nombres.py (otra imagen).
+# Copia de ``nombre_seguro`` de cd_bandeja/nombres.py del repo cd-bandeja (otra imagen).
 _RE_PROHIBIDOS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _RESERVADOS = frozenset({"CON", "PRN", "AUX", "NUL", *(f"COM{n}" for n in range(1, 10)),
                          *(f"LPT{n}" for n in range(1, 10))})

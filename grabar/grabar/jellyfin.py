@@ -1,5 +1,5 @@
 """Aviso a Jellyfin de que hay una cara nueva (copia de ``avisar`` de
-cd-bandeja/cd_bandeja/jellyfin.py; va en otra imagen).
+cd_bandeja/jellyfin.py del repo cd-bandeja; va en otra imagen).
 
 Se pide un refresco recursivo de la biblioteca que contiene la ruta: con el
 aviso ``/Library/Media/Updated`` no bastaba (la carpeta del álbum quedaba como

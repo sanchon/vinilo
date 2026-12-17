@@ -1,5 +1,5 @@
 """Letras de LrcLib para cada canción grabada (copia de ``buscar`` de
-cd-bandeja/cd_bandeja/letras.py, que va en otra imagen).
+cd_bandeja/letras.py del repo cd-bandeja, que va en otra imagen).
 
 Se guardan junto a la pista (``NN Título.lrc`` si están sincronizadas,
 ``.txt`` si solo hay texto) y Jellyfin las lee como letras externas. Sin letra
