@@ -1,6 +1,6 @@
 # vinilo-grabar — grabar los vinilos que suenan
 
-Cada escucha de vinilo deja en Jellyfin, en la biblioteca **«Vinilos»**, un álbum con **una pista por canción**, como un CD ripeado. Se basa solo en lo que Shazam reconoció de verdad (las anticipaciones del reconocedor no cuentan), y da igual si se da la vuelta al disco rápido o despacio. Diseño: [`docs/superpowers/specs/2026-11-29-vinilo-grabar-canciones-design.md`](../../docs/superpowers/specs/2026-11-29-vinilo-grabar-canciones-design.md) (issue [#7](https://github.com/sanchon/microserver/issues/7)). Plan: [`docs/superpowers/plans/2026-11-29-vinilo-grabar-canciones.md`](../../docs/superpowers/plans/2026-11-29-vinilo-grabar-canciones.md).
+Cada escucha de vinilo deja en Jellyfin, en la biblioteca **«Vinilos»**, un álbum con **una pista por canción**, como un CD ripeado. Se basa solo en lo que Shazam reconoció de verdad (las anticipaciones del reconocedor no cuentan), y da igual si se da la vuelta al disco rápido o despacio. Diseño: [`docs/superpowers/specs/2026-11-29-vinilo-grabar-canciones-design.md`](../../docs/superpowers/specs/2026-11-29-vinilo-grabar-canciones-design.md) (issue [#7](https://github.com/sanchon/microserver/issues/7)).
 
 ## Piezas
 
