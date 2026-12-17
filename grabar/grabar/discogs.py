@@ -1,4 +1,4 @@
-"""Discogs para el revisor: colección de Hugo y duraciones de una edición.
+"""Discogs para el revisor: la colección del dueño del token y duraciones de una edición.
 
 Con caché en disco (la colección 24 h; cada edición sin caducidad, no
 cambia) y una pausa de más de 1 s entre peticiones (Discogs deja 60/min con
@@ -18,7 +18,8 @@ from pathlib import Path
 
 API = "https://api.discogs.com"
 USER_AGENT = "vinilo-grabar/1.0"
-USUARIO = os.environ.get("DISCOGS_USUARIO", "usuario-discogs")
+# Sin DISCOGS_USUARIO, el dueño del token (``/oauth/identity``).
+USUARIO = os.environ.get("DISCOGS_USUARIO", "")
 CADUCIDAD_S = 24 * 3600
 ENTRE_PETICIONES_S = 1.1
 
@@ -80,11 +81,15 @@ def coleccion(token: str, cache: Path, abrir=urllib.request.urlopen, ahora=time.
             return guardado["discos"]
     except (OSError, ValueError, KeyError):
         pass
+    usuario = USUARIO
+    if not usuario:
+        usuario = _pedir(f"{API}/oauth/identity", token, abrir)["username"]
+        dormir(ENTRE_PETICIONES_S)
     discos, pagina, paginas = [], 1, 1
     while pagina <= paginas:
         if pagina > 1:
             dormir(ENTRE_PETICIONES_S)
-        datos = _pedir(f"{API}/users/{USUARIO}/collection/folders/0/releases"
+        datos = _pedir(f"{API}/users/{usuario}/collection/folders/0/releases"
                        f"?per_page=100&page={pagina}", token, abrir)
         paginas = (datos.get("pagination") or {}).get("pages", 1)
         for r in datos.get("releases") or []:

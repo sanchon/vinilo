@@ -139,5 +139,14 @@ html=$(cgi "")
 tiene "panel enlaza el manifiesto" "$html" '<link rel="manifest" href="?accion=manifiesto">'
 tiene "panel con icono de iOS" "$html" '<link rel="apple-touch-icon" href="?accion=icono">'
 
+# 10. La lista para VLC (vinilo.m3u) usa el host por el que se pidió, no una IP fija.
+m3u=$(HTTP_HOST=servidor.lan:8010 sh "${CGI%/*}/escuchar.m3u" 2>&1)
+tiene "m3u: cabecera" "$m3u" "Content-Type: audio/x-mpegurl"
+notiene "m3u: sin línea de estado (la pone busybox)" "$m3u" "HTTP/1.0 200"
+tiene "m3u: MP3 por el host" "$m3u" "http://servidor.lan:8000/vinilo.mp3"
+tiene "m3u: canal por el host" "$m3u" "http://servidor.lan:8010/canal-limpio.ts"
+tiene "m3u: logo por el host" "$m3u" 'tvg-logo="http://servidor.lan:8010/img/logo-limpio.png"'
+notiene "m3u: sin IP fija" "$m3u" "10.0.1."
+
 rm -rf "$T"
 [ "$fallos" -eq 0 ] && echo "TODO OK" || { echo "$fallos FALLOS"; exit 1; }

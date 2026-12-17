@@ -1,13 +1,23 @@
+#!/bin/sh
+# Lista para dar de alta la emisora en VLC o apps de radio (solo LAN). Es un
+# CGI (httpd.conf: *.m3u -> sh) para usar el host por el que se pidió en vez
+# de una IP fija: Icecast en el 8000 y el panel (logo, canal.ts) en el 8010.
+host="${HTTP_HOST:-localhost:8010}"
+h="${host%:*}"
+# Con un 200 basta Content-Type: la línea de estado la pone busybox httpd.
+printf 'Content-Type: audio/x-mpegurl\r\n\r\n'
+cat <<M3U
 #EXTM3U
-#EXTINF:-1 tvg-logo="http://servidor.lan:8010/img/logo.png",Vinilo (tocadiscos) · MP3 320
-http://servidor.lan:8000/vinilo.mp3
-#EXTINF:-1 tvg-logo="http://servidor.lan:8010/img/logo.png",Vinilo (tocadiscos) · FLAC sin pérdida
-http://servidor.lan:8000/vinilo.flac
-#EXTINF:-1 tvg-logo="http://servidor.lan:8010/img/logo-limpio.png",Vinilo (tocadiscos) · sin pops, MP3 320
-http://servidor.lan:8000/vinilo-limpio.mp3
-#EXTINF:-1 tvg-logo="http://servidor.lan:8010/img/logo-limpio.png",Vinilo (tocadiscos) · sin pops, FLAC
-http://servidor.lan:8000/vinilo-limpio.flac
-#EXTINF:-1 tvg-logo="http://servidor.lan:8010/img/logo.png",Vinilo (tocadiscos) · con portada (vídeo)
-http://servidor.lan:8010/canal.ts
-#EXTINF:-1 tvg-logo="http://servidor.lan:8010/img/logo-limpio.png",Vinilo (tocadiscos) · sin pops, con portada (vídeo)
-http://servidor.lan:8010/canal-limpio.ts
+#EXTINF:-1 tvg-logo="http://$h:8010/img/logo.png",Vinilo (tocadiscos) · MP3 320
+http://$h:8000/vinilo.mp3
+#EXTINF:-1 tvg-logo="http://$h:8010/img/logo.png",Vinilo (tocadiscos) · FLAC sin pérdida
+http://$h:8000/vinilo.flac
+#EXTINF:-1 tvg-logo="http://$h:8010/img/logo-limpio.png",Vinilo (tocadiscos) · sin pops, MP3 320
+http://$h:8000/vinilo-limpio.mp3
+#EXTINF:-1 tvg-logo="http://$h:8010/img/logo-limpio.png",Vinilo (tocadiscos) · sin pops, FLAC
+http://$h:8000/vinilo-limpio.flac
+#EXTINF:-1 tvg-logo="http://$h:8010/img/logo.png",Vinilo (tocadiscos) · con portada (vídeo)
+http://$h:8010/canal.ts
+#EXTINF:-1 tvg-logo="http://$h:8010/img/logo-limpio.png",Vinilo (tocadiscos) · sin pops, con portada (vídeo)
+http://$h:8010/canal-limpio.ts
+M3U

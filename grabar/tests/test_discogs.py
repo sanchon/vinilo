@@ -4,6 +4,8 @@ import io
 import json
 from pathlib import Path
 
+import pytest
+
 from grabar import discogs
 
 TOKEN = "tok-secreto-123"
@@ -30,6 +32,31 @@ def _pagina(ids, n, total):
 
 def _sin_espera(_):
     pass
+
+
+@pytest.fixture(autouse=True)
+def _usuario_fijo(monkeypatch):
+    monkeypatch.setattr(discogs, "USUARIO", "prueba")
+
+
+def test_coleccion_usa_el_usuario_configurado(tmp_path, monkeypatch):
+    monkeypatch.setattr(discogs, "USUARIO", "otro")
+    red = Red([_pagina([1], 1, 1)])
+    discogs.coleccion(TOKEN, tmp_path, abrir=red, ahora=lambda: 1.0, dormir=_sin_espera)
+    assert len(red.reqs) == 1 and "/users/otro/collection/" in red.reqs[0].full_url
+
+
+def test_coleccion_sin_usuario_lo_saca_del_token(tmp_path, monkeypatch):
+    monkeypatch.setattr(discogs, "USUARIO", "")
+    red = Red([{"id": 1, "username": "alguien"}, _pagina([1], 1, 1)])
+    esperas = []
+    discos = discogs.coleccion(TOKEN, tmp_path, abrir=red, ahora=lambda: 1.0,
+                               dormir=esperas.append)
+    assert [d["id"] for d in discos] == [1]
+    assert red.reqs[0].full_url.endswith("/oauth/identity")
+    assert red.reqs[0].get_header("Authorization") == f"Discogs token={TOKEN}"
+    assert "/users/alguien/collection/" in red.reqs[1].full_url
+    assert esperas and all(e >= 1.1 for e in esperas)
 
 
 def test_coleccion_pagina_cachea_y_caduca(tmp_path):

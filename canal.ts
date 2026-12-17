@@ -51,7 +51,7 @@ if ! hay_ts; then
 fi
 
 # Jellyfin llega por la red de Docker (vinilo-control:8010) y necesita
-# icecast:8000; desde la LAN (servidor.lan:8010), el mismo host en el 8000.
+# icecast:8000; desde la LAN (<servidor>:8010), el mismo host en el 8000.
 host="${HTTP_HOST:-vinilo-control:8010}"
 case "$host" in
     vinilo-control*) destino="http://$ICECAST/$MOUNT" ;;

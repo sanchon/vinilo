@@ -116,7 +116,7 @@ URL directa de Icecast en la LAN.
 | Sin pérdida (VLC, navegador) | `http://<servidor>:8000/vinilo.flac` (Ogg FLAC, solo LAN) |
 | Sin pops | `http://<servidor>:8000/vinilo-limpio.mp3` y `.flac` (ver «Calidad del audio») |
 | FireTV / AndroidTV | VLC for Android → *Nueva transmisión* → la URL de la LAN |
-| Dar de alta la emisora (VLC, apps de radio) | `http://<servidor>:8010/vinilo.m3u`: MP3, FLAC y el canal con portada (vídeo, por `canal.ts`: arranca aunque esté en pausa), con nombre y logo (`escuchar.m3u`, servida por el panel; solo LAN) |
+| Dar de alta la emisora (VLC, apps de radio) | `http://<servidor>:8010/vinilo.m3u`: MP3, FLAC y el canal con portada (vídeo, por `canal.ts`: arranca aunque esté en pausa), con nombre y logo (`escuchar.m3u`, un CGI del panel que usa el host por el que se pide; solo LAN) |
 
 Lo que suena viaja **dentro del MP3** (metadatos ICY): `StreamTitle='Artista -
 Canción [Álbum]'`, que es lo que enseñan VLC y las apps de radio (ver
@@ -273,9 +273,9 @@ ningún canal, aunque esté en la pestaña Canales). Por eso hay dos piezas más
   `tocadiscos.png` y se reengancha a la ficha en cuanto aparece.
 
   Del 2026-11-07 hubo unas horas un vídeo en bucle de un plato girando
-  (clip de Mixkit, copiado sin recodificar, ~1% de CPU); Hugo lo cambió por
-  la imagen con la portada. El clip y su `preparar_video.sh` están en el
-  historial de git.
+  (un clip de stock, copiado sin recodificar, ~1% de CPU); Hugo lo cambió por
+  la imagen con la portada. El clip se retiró también del historial: su
+  licencia no permitía redistribuirlo.
 
   Se apaga solo, porque la entrada sigue capturando silencio aunque el plato
   esté apagado, y codificar vídeo 24 h al día para nadie no tiene sentido:
@@ -341,8 +341,8 @@ ningún canal, aunque esté en la pestaña Canales). Por eso hay dos piezas más
   bloques diarios genéricos («Vinilo en directo») durante 3 años:
   si un refresco falla (reintenta cada 60 s), el estado viejo caduca solo y
   el canal nunca se queda sin guía.
-- **Logo e imágenes** (`img/`: `logo.png`, `sonando.png`, `parado.png`,
-  sacadas del clip de Mixkit que hubo de vídeo; `sonando.png` es también la
+- **Logo e imágenes** (`img/`: `logo.png`, `logo-limpio.png`, `sonando.png`, `parado.png`,
+  dibujadas por `img/generar.py`; `sonando.png` es también la
   ficha por defecto del reconocedor): van dentro de la imagen y las sirve `vinilo-control` en
   `http://vinilo-control:8010/img/`, que Jellyfin alcanza por la red de
   Docker. El logo del canal lo dan `tvg-logo` en la m3u y `<icon>` en la guía.
@@ -754,3 +754,7 @@ hasta reconstruirla y recrear el contenedor (un cambio sin rebuild quedó latent
   solo audio se veía en negro: por eso el canal lleva vídeo.
 - **Pendiente**: probar el canal de Live TV en los dispositivos reales
   (FireTV y AndroidTV).
+
+## Licencia
+
+[MIT](LICENSE).

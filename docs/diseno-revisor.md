@@ -45,7 +45,7 @@ Los del diseño anterior: una pista a medias en el álbum, una canción con el t
 - Las del diseño anterior siguen: oyente de Icecast, uid 1000 sin socket de Docker en el contenedor, MusicBrainz espaciado ≥1,5 s, tomas 7 días, despliegues con el ok de Hugo.
 - El agente es **pi** (Hugo, 2026-12-08), que ya funciona en srv3 (`~/.npm-global/bin/pi`, credenciales en `~/.pi/agent/`; se actualiza en el eslabón `cli_tools_update`). El revisor usa el modelo `deepseek/deepseek-v4-pro:max`: proveedor `deepseek` de pi (la API de DeepSeek, no DeepInfra) y razonamiento `max` fijado por el revisor, la configuración de la prueba real (§8). Se paga por uso al proveedor, no gasta del plan de Claude.
 - pi **no es fiable en los detalles**: en los análisis de incidentes se ha inventado una IP y una causa (memoria `pi-incidente-deepseek`). Por eso la validación del grabador (§5) no se fía de nada que el grabador pueda comprobar por su cuenta, y la prueba real (§8) es la que dice si pi sirve.
-- Discogs: token en `.env` (`DISCOGS_TOKEN`), 60 peticiones/min, colección privada `usuario-discogs` (ver `docs/vinilo/discogs.md` del repo microserver). De sus 15 vinilos, 4 no traen duraciones (*Money for Nothing*, Notting Hillbillies, *Autobiografía*, el Chopin de Horowitz).
+- Discogs: token en `.env` (`DISCOGS_TOKEN`), 60 peticiones/min, colección privada del dueño del token (ver `docs/vinilo/discogs.md` del repo microserver). De sus 15 vinilos, 4 no traen duraciones (*Money for Nothing*, Notting Hillbillies, *Autobiografía*, el Chopin de Horowitz).
 - Nada de cron: el revisor es un servicio que espera encargos, como la pasarela, no una tarea programada.
 
 ## Enfoques considerados
