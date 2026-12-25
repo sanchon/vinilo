@@ -376,8 +376,8 @@ Detalles con su porqué:
   la **extensión de la URL** (`.ts` → flujo compartido sin más; sin extensión
   hace un HEAD; con otra, otro tipo de flujo). `httpd.conf` hace que los `.ts`
   de `/www` se ejecuten como CGI (`*.ts:/bin/sh`).
-- busybox httpd no interpreta la cabecera `Status:` de un CGI: la línea de
-  estado (`HTTP/1.0 302 Found`) la escribe el script entera.
+- busybox httpd (1.38) antepone un `200 OK` si el CGI no empieza por `HTTP/1.1`: la línea de
+  estado (`HTTP/1.1 302 Found`) la escribe el script entera (`tests/test_httpd.sh`).
 - Destino según quién pregunte: por la red de Docker (`vinilo-control:8010`,
   Jellyfin) → `http://icecast:8000/vinilo.ts`; por la LAN (`<servidor>:8010`,
   VLC con `vinilo.m3u`) → `http://<servidor>:8000/vinilo.ts` (el mismo host).

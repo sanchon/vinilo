@@ -43,8 +43,9 @@ if ! hay_ts; then
 fi
 
 if ! hay_ts; then
-    # busybox httpd no interpreta "Status:": la línea de estado va entera.
-    printf 'HTTP/1.0 503 Service Unavailable\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n'
+    # Línea de estado entera y con HTTP/1.1, o busybox httpd (1.38) antepone
+    # un "200 OK" (tests/test_httpd.sh).
+    printf 'HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n'
     printf 'El canal del vinilo no ha arrancado en %s s.\n' "$ESPERA_MAX"
     echo "canal.ts: el mount no apareció en ${ESPERA_MAX} s" >&2
     exit 0
@@ -57,5 +58,5 @@ case "$host" in
     vinilo-control*) destino="http://$ICECAST/$MOUNT" ;;
     *)               destino="http://${host%:*}:8000/$MOUNT" ;;
 esac
-printf 'HTTP/1.0 302 Found\r\nLocation: %s\r\nContent-Length: 0\r\n\r\n' "$destino"
+printf 'HTTP/1.1 302 Found\r\nLocation: %s\r\nContent-Length: 0\r\n\r\n' "$destino"
 echo "canal.ts: redirijo a $destino" >&2

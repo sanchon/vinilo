@@ -33,9 +33,10 @@ STREAM="$BASE/$fuente"
 # ruta, query vacía). Sin esto, la página se quedaba en ?accion=parar y su
 # refresco automático (cada 15 s) volvía a pausar una y otra vez: deshacía la
 # pausa que quita canal.ts al abrir el canal desde Jellyfin (2026-11-08).
-# busybox httpd no entiende "Status:": la línea de estado va entera.
+# La línea de estado va entera y con HTTP/1.1: busybox httpd (1.38) antepone un
+# "200 OK" a cualquier otra (tests/test_httpd.sh).
 volver() {
-    printf 'HTTP/1.0 303 See Other\r\nLocation: ?\r\nContent-Length: 0\r\n\r\n'
+    printf 'HTTP/1.1 303 See Other\r\nLocation: ?\r\nContent-Length: 0\r\n\r\n'
     exit 0
 }
 
@@ -56,7 +57,7 @@ case "${QUERY_STRING:-}" in
         # larga el capturador puede haber pasado a reposo).
         rm -f "$PAUSA" 2>/dev/null
         : > "$FORZAR" 2>/dev/null
-        printf 'HTTP/1.0 204 No Content\r\nContent-Length: 0\r\n\r\n'
+        printf 'HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n'
         exit 0 ;;
     *accion=tema*)
         # Lo que suena, para la pantalla de bloqueo (Media Session).
