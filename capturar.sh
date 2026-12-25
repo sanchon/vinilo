@@ -274,7 +274,8 @@ detectar_pistas() {
 # Solo mide: ni codifica ni publica nada. Es el reposo.
 # Dos medidas en cadena: la de 0,5 s para los cambios de pista (imprime el
 # canal 1, para distinguirla) y la de $PERIODO s del estado (imprime Overall).
-ANALISIS="$FILTRO,asetnsamples=n=$((RATE / 2)):p=0,astats=metadata=1:reset=1,ametadata=mode=print:key=lavfi.astats.1.RMS_level,asetnsamples=n=$((PERIODO * RATE)):p=0,astats=metadata=1:reset=1,ametadata=mode=print:key=lavfi.astats.Overall.RMS_level"
+MEDIDAS="asetnsamples=n=$((RATE / 2)):p=0,astats=metadata=1:reset=1,ametadata=mode=print:key=lavfi.astats.1.RMS_level,asetnsamples=n=$((PERIODO * RATE)):p=0,astats=metadata=1:reset=1,ametadata=mode=print:key=lavfi.astats.Overall.RMS_level"
+ANALISIS="$FILTRO,$MEDIDAS"
 
 ffmpeg_medida() {
     ffmpeg -hide_banner -loglevel info -nostats -nostdin \
@@ -287,10 +288,14 @@ ffmpeg_medida() {
 #   -password: mantiene la contraseña fuera de la URL, que ffmpeg sí imprime
 #       en sus mensajes de error.
 #   -filter_complex: el declick se calcula una vez para las dos salidas limpias.
+#       Las medidas van en el mismo grafo y acaban en anullsink, NO en una
+#       salida "-f null" propia: esa salida solo da un frame cada $PERIODO s y,
+#       con ffmpeg 9.1, el planificador se bloquea esperándola (nada emitido y
+#       la ALSA en XRUN). Lo comprueba tests/test_ffmpeg_completo.sh.
 ffmpeg_completo() {
     ffmpeg -hide_banner -loglevel info -nostats -nostdin \
         -f alsa -ac 2 -ar "$RATE" -i "hw:$1,0" \
-        -filter_complex "[0:a]$FILTRO,$DECLICK,asplit=2[limpio_mp3][l];[l]aformat=sample_fmts=s16[limpio_flac]" \
+        -filter_complex "[0:a]$FILTRO,asplit=2[x][m];[x]$DECLICK,asplit=2[limpio_mp3][l];[l]aformat=sample_fmts=s16[limpio_flac];[m]$MEDIDAS,anullsink" \
         -map 0:a -af "$FILTRO" -c:a libmp3lame -b:a "$BITRATE" \
             -f mp3 -content_type audio/mpeg \
             -ice_name "Vinilo" \
@@ -310,9 +315,7 @@ ffmpeg_completo() {
         -map "[limpio_flac]" -c:a flac -f ogg -content_type audio/ogg \
             -ice_name "Vinilo (sin pops, sin pérdida)" \
             -password "$ICECAST_SOURCE_PASSWORD" \
-            "icecast://source@$ICECAST$MOUNT_LIMPIO_FLAC" \
-        -map 0:a -af "$ANALISIS" \
-            -f null /dev/null 2>&1
+            "icecast://source@$ICECAST$MOUNT_LIMPIO_FLAC" 2>&1
 }
 
 # --- Gestión del proceso ------------------------------------------------
