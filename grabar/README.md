@@ -23,6 +23,7 @@ Si el contenedor se cae, el directo sigue igual: solo es un oyente de Icecast.
 ## Dónde queda cada cosa
 
 - `/vinilos/<Artista>/<Álbum (año)>/NN Título.flac` + `cover.jpg` (la biblioteca «Vinilos» de Jellyfin). `NN` es el número de pista en el álbum entero; con varios discos, `D-NN` (`2-03`).
+- La etiqueta del álbum lleva « (vinilo)» («Radical Optimism (vinilo)»); la carpeta, el panel y los avisos, no. En Jellyfin la ficha de un artista es única y algunas apps (Wholphin) juntan en ella los álbumes de todas las bibliotecas: así el vinilo se distingue del digital.
 - Los discos no reconocidos van enteros, sin cortar: `Vinilo desconocido/Vinilo desconocido (AAAA-MM-DD HH_MM)/Vinilo desconocido (AAAA-MM-DD HH_MM).flac`, uno por toma.
 - `.vinilo-grabar.json` en cada álbum: el disco, la edición (y `discogs_release` si no la hay en vinilo en MusicBrainz) y, por posición («A3»), el fichero, la fecha, la duración, la confianza del corte, la toma, quién decidió (`revision`: «pi» o «algoritmo») y la nota del revisor.
 - `/vinilos/.revision/<toma>/`: el encargo para el revisor y su respuesta (`decision.json` y `revision.md` con el razonamiento, o `error.txt`); `guardado` cuando el grabador ya guardó. Se borran a los 7 días.

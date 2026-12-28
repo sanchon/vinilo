@@ -20,6 +20,9 @@ from mutagen.flac import FLAC, Picture
 
 ESTADO = ".vinilo-grabar.json"
 DESCONOCIDO = "Vinilo desconocido"
+# En el título del álbum (no en la carpeta): la ficha de un artista en Jellyfin junta los
+# álbumes de todas las bibliotecas, y así el vinilo se distingue del digital.
+MARCA = " (vinilo)"
 
 
 @dataclass
@@ -170,7 +173,7 @@ def guardar_grupo(tmp_flac: Path, dir_album: Path, disco: Disco, canciones: list
     f.delete()
     f.clear_pictures()
     etiquetas = {"title": titulo, "artist": artistas.pop() if len(artistas) == 1 else disco.artista,
-                 "album": disco.album, "albumartist": disco.artista, "date": disco.ano,
+                 "album": disco.album + MARCA, "albumartist": disco.artista, "date": disco.ano,
                  "tracknumber": str(primera["numero"]), "tracktotal": str(primera.get("total", "")),
                  "discnumber": str(primera.get("disco", 1)),
                  "disctotal": str(primera.get("discos", 1)),

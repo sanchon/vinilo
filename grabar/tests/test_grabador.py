@@ -244,7 +244,7 @@ def test_cara_con_huecos_guarda_cada_cancion(tmp_path):
     assert m.ficheros() == ["01 Uno.flac", "02 Dos.flac", "03 Tres.flac", "04 Cuatro.flac",
                             "05 Cinco.flac"]
     f = FLAC(str(m.album / "03 Tres.flac"))
-    assert f["title"] == ["Tres"] and f["tracknumber"] == ["3"] and f["album"] == ["…But Seriously"]
+    assert f["title"] == ["Tres"] and f["tracknumber"] == ["3"] and f["album"] == ["…But Seriously (vinilo)"]
     assert abs(f.info.length - (S + 3)) < 1.5          # la canción y medio hueco a cada lado
     assert len(m.avisos) == 5 and m.log("toma cerrada: 5 guardadas")
     assert not list((m.raiz / ".trabajo").iterdir())
@@ -1014,7 +1014,7 @@ def test_disco_de_la_coleccion_sin_edicion_en_mb_se_guarda_con_discogs(tmp_path)
     assert m.ficheros(album) == ["01 Polo.flac", "02 Sur _ Sol.flac", "04 Luna.flac"]
     assert not _album_largo(m).exists()
     f = FLAC(str(album / "02 Sur _ Sol.flac"))
-    assert f["title"] == ["Sur / Sol"] and f["album"] == ["Disco D"] and f["albumartist"] == ["Artista D"]
+    assert f["title"] == ["Sur / Sol"] and f["album"] == ["Disco D (vinilo)"] and f["albumartist"] == ["Artista D"]
     assert f["date"] == ["1990"] and f["tracknumber"] == ["2"] and f["tracktotal"] == ["4"]
     assert f["discogs_release_id"] == [str(DISCOGS)]
     assert not [k for k in f.keys() if k.startswith("musicbrainz")]

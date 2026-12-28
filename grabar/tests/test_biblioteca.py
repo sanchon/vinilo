@@ -88,7 +88,7 @@ def test_guardar_grupo_etiquetas(tmp_path):
     assert not tmp.exists()
     f = FLAC(str(destino))
     esperado = {"title": "Hang In Long Enough / That’s Just the Way It Is", "artist": "Phil Collins",
-                "album": "…But Seriously", "albumartist": "Phil Collins", "date": "1989",
+                "album": "…But Seriously (vinilo)", "albumartist": "Phil Collins", "date": "1989",
                 "tracknumber": "1", "tracktotal": "10", "discnumber": "1", "disctotal": "1",
                 "musicbrainz_trackid": "rec-A1", "musicbrainz_releasetrackid": "trk-A1",
                 "musicbrainz_albumid": DISCO.release_id,
@@ -184,9 +184,20 @@ def test_guardar_grupo_discogs_sin_etiquetas_de_musicbrainz(tmp_path):
     destino = bib.guardar_grupo(flac(tmp_path / ".trabajo" / "g.flac"), d, disco, canciones, "Polo",
                                 "alta", "1", None)
     f = FLAC(str(destino))
-    assert f["discogs_release_id"] == ["555"] and f["album"] == ["Disco D"]
+    assert f["discogs_release_id"] == ["555"] and f["album"] == ["Disco D (vinilo)"]
     assert not [k for k in f.keys() if k.startswith("musicbrainz")]
     estado = json.loads((d / ".vinilo-grabar.json").read_text())
     assert estado["discogs_release"] == 555 and estado["rgid"] is None and estado["release_id"] is None
     assert bib.discogs_guardada(d) == 555 and bib.release_guardada(d) is None
     assert bib.discogs_guardada(tmp_path / "no existe") is None
+
+
+def test_la_etiqueta_del_album_dice_que_es_el_vinilo(tmp_path):
+    """La ficha de un artista de Jellyfin junta los álbumes de todas las bibliotecas:
+    el título distingue el vinilo del digital. La carpeta sigue sin la marca."""
+    d = bib.carpeta(tmp_path, DISCO, datetime(2026, 12, 28))
+    p = bib.guardar_grupo(flac(tmp_path / ".trabajo" / "g.flac"), d, DISCO, A[:1], A[0]["titulo"],
+                          "alta", "1", None)
+    assert FLAC(str(p))["album"] == ["…But Seriously (vinilo)"]
+    assert d.name == "…But Seriously (1989)"
+    assert DISCO.album == "…But Seriously"
